@@ -152,6 +152,14 @@ The wheel step is fixed by Nitor's setting, independent of the Windows "lines pe
 - Light/dark follows `AppsUseLightTheme`; tray icon contrast follows `SystemUsesLightTheme` and the taskbar accent setting.
 - Re-theme on `WM_SETTINGCHANGE("ImmersiveColorSet")`.
 
+### SOLXII design language
+Nitor is a SOLXII project and follows its design language while staying at home in Windows:
+- Windows-native: Segoe UI / Segoe Fluent Icons, the Windows light/dark surfaces, acrylic/Mica, 4 px control corners.
+- Interactive controls (switches, sliders such as Link all, buttons, links) use SOLXII cobalt instead of the Windows accent: `#0047AB` on light surfaces, `#5B8DEF` on dark ones (`theme::cobalt`). Text and knobs on cobalt pick black or white by contrast. The Windows accent is still read, only to estimate an accent-colored taskbar.
+- Monitor colors stay the user's choice (palette in §4).
+- App icons: flat white "N" on obsidian, right stroke cobalt (Nitor) or Mars red (Nitor Plus); see `assets/README.md`.
+- Settings → General shows "Version x.y.z · A SOLXII project".
+
 ### Tray icon rendering
 - Drawn at runtime with Direct2D + DirectWrite at `GetSystemMetricsForDpi(SM_CXSMICON)`.
 - Semibold condensed text with grid-fitting; "100" must stay legible at 16 px.
