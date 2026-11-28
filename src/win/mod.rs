@@ -43,6 +43,10 @@ use windows::core::PCWSTR;
 /// forward to a running instance or run standalone `list`/`get`, otherwise run the app.
 pub fn main() -> i32 {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(update::REPLACE_FLAG) {
+        // Elevated helper of an update: swap the exe and exit, nothing else.
+        return update::replace_exe(&args[1..]);
+    }
     let after_update = take_after_update(&mut args);
     let autostart = startup::take_flag(&mut args, startup::AUTOSTART_FLAG);
     if let Some(pid) = after_update {
