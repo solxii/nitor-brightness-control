@@ -47,7 +47,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{MARGINS, SetWindowTheme};
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{
+    AdjustWindowRectExForDpi, GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
     VK_ESCAPE, VK_RETURN, VK_TAB,
@@ -55,14 +57,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, EN_KILLFOCUS, EN_SETFOCUS, ES_AUTOHSCROLL,
-    GetClientRect, GetCursorPos, GetParent, GetWindowTextW, IDC_ARROW, IsIconic, LWA_ALPHA,
-    LoadCursorW, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowPos,
-    SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
-    WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE, WNDCLASSEXW, WS_CAPTION,
-    WS_CHILD, WS_CLIPCHILDREN, WS_EX_LAYERED, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    GetClientRect, GetCursorPos, GetParent, GetScrollInfo, GetWindowTextW, IDC_ARROW, IsIconic,
+    LWA_ALPHA, LoadCursorW, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN,
+    SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLBAR_COMMAND, SCROLLINFO,
+    SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SM_CXVSCROLL, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetScrollInfo, SetWindowPos, SetWindowTextW,
+    ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
+    WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+    WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE, WM_VSCROLL, WNDCLASSEXW, WS_CAPTION, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_LAYERED, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_VSCROLL,
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, w};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -747,7 +752,8 @@ thread_local! {
     static EDIT_STYLE: Cell<Option<(COLORREF, COLORREF, HBRUSH)>> = const { Cell::new(None) };
 }
 
-/// Theme a native EDIT like the app (dark scrollbars/caret in dark mode).
+/// Theme a native control like the app (dark scrollbars/caret in dark mode): the EDITs and
+/// the Settings window's own scrollbar.
 fn theme_edit(edit: HWND, light: bool) {
     let class = if light {
         w!("Explorer")
@@ -1055,6 +1061,25 @@ impl State {
         let layout = self.layout();
         self.scroll = self.scroll.clamp(0.0, self.max_scroll(&layout));
         self.sync_edits(&layout);
+        self.sync_scrollbar(&layout);
+    }
+
+    /// Mirror the scroll range and position on the window's native scrollbar. It is always
+    /// shown (disabled when everything fits), so the client width never changes.
+    fn sync_scrollbar(&self, layout: &Layout) {
+        let si = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
+            nMin: 0,
+            nMax: (layout.height.ceil() as i32 - 1).max(0),
+            nPage: self.client_height().max(0.0) as u32,
+            nPos: self.scroll.round() as i32,
+            nTrackPos: 0,
+        };
+        // SAFETY: our own window; `si` is valid for the call.
+        unsafe {
+            SetScrollInfo(self.hwnd, SB_VERT, &si, true);
+        }
     }
 
     fn set_dpi(&mut self, dpi: u32) {
@@ -1066,6 +1091,7 @@ impl State {
         self.theme = Theme::read();
         self.pal = pal(self.theme.apps_light, self.mica);
         set_dark(self.hwnd, !self.theme.apps_light);
+        theme_edit(self.hwnd, self.theme.apps_light);
         // SAFETY: a new brush replaces the old one, which is deleted after the EDITs
         // were asked to repaint with the new one.
         unsafe {
@@ -1092,16 +1118,49 @@ impl State {
         EDIT_STYLE.set(Some(style));
     }
 
-    fn scroll_by(&mut self, delta: i32) -> bool {
+    /// Scroll to `to` device pixels (clamped); returns whether the view moved.
+    fn scroll_to(&mut self, to: f32) -> bool {
         let layout = self.layout();
-        let max = self.max_scroll(&layout);
-        let to = (self.scroll - delta as f32 / 120.0 * NOTCH * self.scale()).clamp(0.0, max);
+        let to = to.clamp(0.0, self.max_scroll(&layout));
         let moved = to != self.scroll;
         self.scroll = to;
         if moved {
             self.sync_edits(&layout);
+            self.sync_scrollbar(&layout);
         }
         moved
+    }
+
+    fn scroll_by(&mut self, delta: i32) -> bool {
+        self.scroll_to(self.scroll - delta as f32 / 120.0 * NOTCH * self.scale())
+    }
+
+    /// `WM_VSCROLL` from the window's scrollbar: arrows, track clicks, thumb drag.
+    fn on_vscroll(&mut self, code: SCROLLBAR_COMMAND) -> bool {
+        let line = NOTCH * self.scale();
+        let page = (self.client_height() - line).max(line);
+        let to = match code {
+            SB_LINEUP => self.scroll - line,
+            SB_LINEDOWN => self.scroll + line,
+            SB_PAGEUP => self.scroll - page,
+            SB_PAGEDOWN => self.scroll + page,
+            SB_TOP => 0.0,
+            SB_BOTTOM => f32::MAX,
+            SB_THUMBTRACK | SB_THUMBPOSITION => {
+                let mut si = SCROLLINFO {
+                    cbSize: size_of::<SCROLLINFO>() as u32,
+                    fMask: SIF_TRACKPOS,
+                    ..Default::default()
+                };
+                // SAFETY: our own window; `si` is valid for the call.
+                if unsafe { GetScrollInfo(self.hwnd, SB_VERT, &mut si) }.is_err() {
+                    return false;
+                }
+                si.nTrackPos as f32
+            }
+            _ => return false,
+        };
+        self.scroll_to(to)
     }
 
     // --- input ------------------------------------------------------------
@@ -1840,15 +1899,6 @@ impl State {
         }
         // SAFETY: as above.
         unsafe { cv.rt.SetTransform(&Matrix3x2::identity()) };
-        let max = self.max_scroll(&layout);
-        if max > 0.0 {
-            // Thin scroll indicator.
-            let (view, s) = (client.b, cv.s);
-            let len = (view * view / layout.height).max(24.0 * s);
-            let top = self.scroll / max * (view - len);
-            let bar = Rect::new(client.r - 6.0 * s, top, client.r - 3.0 * s, top + len);
-            cv.pill(bar, self.pal.text, 0.35);
-        }
 
         // SAFETY: closes the BeginDraw above.
         let end = unsafe { cv.rt.EndDraw(None, None) };
@@ -2032,7 +2082,8 @@ fn set_dark(hwnd: HWND, dark: bool) {
 /// Create the window on the monitor under the cursor, centered, and its state.
 fn create(snap: Snapshot) -> Option<HWND> {
     ON_ACTION.get()?;
-    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    let style =
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN | WS_VSCROLL;
     // SAFETY: plain Win32/COM creation; every pointer passed outlives its call.
     unsafe {
         let mut cursor = POINT::default();
@@ -2059,7 +2110,9 @@ fn create(snap: Snapshot) -> Option<HWND> {
                 bottom: ch,
             };
             let _ = AdjustWindowRectExForDpi(&mut rc, style, false, WINDOW_EX_STYLE(0), dpi);
-            (rc.right - rc.left, rc.bottom - rc.top)
+            // AdjustWindowRectEx leaves out the scrollbar, which is always shown.
+            let bar = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
+            (rc.right - rc.left + bar, rc.bottom - rc.top)
         };
         let (mut w, mut h) = outer(ch);
         let avail = work.bottom - work.top;
@@ -2091,6 +2144,7 @@ fn create(snap: Snapshot) -> Option<HWND> {
         // Windows 11: Mica behind the whole window. If DWM rejects any of it, paint opaque.
         let theme = Theme::read();
         set_dark(hwnd, !theme.apps_light);
+        theme_edit(hwnd, theme.apps_light);
         let backdrop = DWMSBT_MAINWINDOW.0;
         let mica = theme.is_win11
             && DwmSetWindowAttribute(
@@ -2291,6 +2345,12 @@ unsafe extern "system" fn wnd_proc(
         WM_MOUSEWHEEL => {
             let delta = i32::from((wparam.0 >> 16) as u16 as i16);
             if with_state(|st| st.scroll_by(delta)) == Some(true) {
+                invalidate(hwnd);
+            }
+        }
+        WM_VSCROLL => {
+            let code = SCROLLBAR_COMMAND((wparam.0 & 0xFFFF) as i32);
+            if with_state(|st| st.on_vscroll(code)) == Some(true) {
                 invalidate(hwnd);
             }
         }
