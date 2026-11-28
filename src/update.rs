@@ -157,9 +157,9 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = r#"{
-  "url": "https://api.github.com/repos/filobus97/nitor-brightness-controll/releases/1",
-  "assets_url": "https://api.github.com/repos/filobus97/nitor-brightness-controll/releases/1/assets",
-  "html_url": "https:\/\/github.com\/filobus97\/nitor-brightness-controll\/releases\/tag\/v1.2.0",
+  "url": "https://api.github.com/repos/solxii/nitor-brightness-control/releases/1",
+  "assets_url": "https://api.github.com/repos/solxii/nitor-brightness-control/releases/1/assets",
+  "html_url": "https:\/\/github.com\/solxii\/nitor-brightness-control\/releases\/tag\/v1.2.0",
   "id": 1,
   "author": {"login": "someone", "html_url": "https://github.com/someone", "site_admin": false},
   "tag_name": "v1.2.0",
@@ -171,10 +171,10 @@ mod tests {
       "name": "Nitor-arm64.exe",
       "uploader": {"login": "bot", "html_url": "https://github.com/bot"},
       "size": 1234,
-      "browser_download_url": "https://github.com/filobus97/nitor-brightness-controll/releases/download/v1.2.0/Nitor-arm64.exe"
+      "browser_download_url": "https://github.com/solxii/nitor-brightness-control/releases/download/v1.2.0/Nitor-arm64.exe"
     },
     {
-      "browser_download_url": "https://github.com/filobus97/nitor-brightness-controll/releases/download/v1.2.0/Nitor-x64.exe",
+      "browser_download_url": "https://github.com/solxii/nitor-brightness-control/releases/download/v1.2.0/Nitor-x64.exe",
       "name": "Nitor-x64.exe"
     },
     {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.com/SHA256SUMS.txt"}
@@ -212,13 +212,13 @@ mod tests {
         assert_eq!(r.version(), "1.2.0");
         assert_eq!(
             r.page,
-            "https://github.com/filobus97/nitor-brightness-controll/releases/tag/v1.2.0"
+            "https://github.com/solxii/nitor-brightness-control/releases/tag/v1.2.0"
         );
         assert_eq!(r.assets.len(), 3);
         assert_eq!(
             r.asset_url("Nitor-x64.exe"),
             Some(
-                "https://github.com/filobus97/nitor-brightness-controll/releases/download/v1.2.0/Nitor-x64.exe"
+                "https://github.com/solxii/nitor-brightness-control/releases/download/v1.2.0/Nitor-x64.exe"
             )
         );
         assert_eq!(
@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn repo_and_asset() {
-        assert_eq!(repo_slug(), "filobus97/nitor-brightness-controll");
+        assert_eq!(repo_slug(), "solxii/nitor-brightness-control");
         let name = asset_name();
         assert!(name.starts_with(edition()) && name.ends_with(".exe"));
         if cfg!(feature = "plus") {

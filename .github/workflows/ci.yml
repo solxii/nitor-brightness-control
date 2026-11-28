@@ -1,8 +1,9 @@
 name: CI
 
 on:
+  # Every branch is built and tested; only main (or a v* tag) can publish a release.
   push:
-    branches: [main]
+    branches: ["**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:

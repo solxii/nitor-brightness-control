@@ -1,5 +1,7 @@
 # Nitor Brightness Control
 
+A [SOLXII](https://solxii.github.io) project · *Parva sed diuturna*
+
 Nitor is a lightweight, easy-to-use brightness control for external monitors on Windows, filling the gap Windows leaves.
 
 It's a single portable `.exe` that sits in the notification area with **one tray icon per monitor**, each showing that monitor's brightness as a number in its own color. **Scroll over an icon** to change that monitor's brightness. Hardware brightness is set over DDC/CI, the same way the monitor's own buttons do it.
@@ -13,7 +15,7 @@ It's a single portable `.exe` that sits in the notification area with **one tray
 
 ## Download
 
-Get the exe for your processor from the [Releases](https://github.com/filobus97/nitor-brightness-controll/releases) page, put it in any folder and run it:
+Get the exe for your processor from the [Releases](https://github.com/solxii/nitor-brightness-control/releases) page, put it in any folder and run it:
 
 - **`Nitor-x64.exe`**: most PCs (Intel or AMD).
 - **`Nitor-arm64.exe`**: ARM PCs only (Snapdragon, e.g. Surface Pro X, Copilot+ PCs). On an Intel/AMD PC it fails with "This app can't run on your PC".
@@ -27,7 +29,7 @@ Windows 11 hides new tray icons in the overflow menu. To keep Nitor's icons visi
 - **Nitor** (`Nitor-x64.exe`, `Nitor-arm64.exe`): per-monitor brightness, everything described here.
 - **Nitor Plus** (`NitorPlus-x64.exe`, `NitorPlus-arm64.exe`): everything in Nitor plus automation features: automatic brightness and color temperature (see below).
 
-Each edition updates itself to the same edition's newer release. Build Plus with `cargo build --release --features plus`.
+Both editions are free. Plus means more features, not a paid tier: nothing is behind a paywall. Each edition updates itself to the same edition's newer release. Build Plus with `cargo build --release --features plus`.
 
 ### Nitor Plus: automatic brightness and color temperature
 

@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.85"
 description = "Portable per-monitor DDC/CI brightness tray for Windows"
 license = "GPL-3.0-or-later"
-repository = "https://github.com/filobus97/nitor-brightness-controll"
+repository = "https://github.com/solxii/nitor-brightness-control"
 publish = false
 
 [[bin]]

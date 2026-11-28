@@ -96,7 +96,7 @@ footer a{color:var(--muted)}
   <p class="tag">Brightness for every monitor, right in your tray.<br>Tiny, portable, no install.</p>
   <div class="actions">
     <a class="btn primary" href="#download">Download</a>
-    <a class="btn ghost" href="https://github.com/filobus97/nitor-brightness-controll">View on GitHub</a>
+    <a class="btn ghost" href="https://github.com/solxii/nitor-brightness-control">View on GitHub</a>
     <a class="btn ghost" href="https://ko-fi.com/pippo97" rel="noopener">&#9829; Support on Ko-fi</a>
   </div>
   <div class="tray" aria-hidden="true">
@@ -173,34 +173,34 @@ footer a{color:var(--muted)}
   <div class="dl">
     <div class="card base">
       <div class="head" style="justify-content:center"><img src="nitor.png" alt=""><h3>Nitor</h3></div>
-      <a class="btn primary" href="https://github.com/filobus97/nitor-brightness-controll/releases/latest/download/Nitor-x64.exe">Download for Windows (x64)</a>
-      <div class="small">ARM PC (Snapdragon)? <a href="https://github.com/filobus97/nitor-brightness-controll/releases/latest/download/Nitor-arm64.exe">Download ARM64</a></div>
+      <a class="btn primary" href="https://github.com/solxii/nitor-brightness-control/releases/latest/download/Nitor-x64.exe">Download for Windows (x64)</a>
+      <div class="small">ARM PC (Snapdragon)? <a href="https://github.com/solxii/nitor-brightness-control/releases/latest/download/Nitor-arm64.exe">Download ARM64</a></div>
     </div>
     <div class="card plus">
       <div class="head" style="justify-content:center"><img src="nitor-plus.png" alt=""><h3>Nitor Plus</h3></div>
-      <a class="btn amber" href="https://github.com/filobus97/nitor-brightness-controll/releases/latest/download/NitorPlus-x64.exe">Download for Windows (x64)</a>
-      <div class="small">ARM PC (Snapdragon)? <a href="https://github.com/filobus97/nitor-brightness-controll/releases/latest/download/NitorPlus-arm64.exe">Download ARM64</a></div>
+      <a class="btn amber" href="https://github.com/solxii/nitor-brightness-control/releases/latest/download/NitorPlus-x64.exe">Download for Windows (x64)</a>
+      <div class="small">ARM PC (Snapdragon)? <a href="https://github.com/solxii/nitor-brightness-control/releases/latest/download/NitorPlus-arm64.exe">Download ARM64</a></div>
     </div>
   </div>
   <div class="notes">
     <div class="note"><b>Which one?</b>Most PCs need x64. Not sure? Settings → System → About → System type.</div>
     <div class="note"><b>First launch</b>Windows SmartScreen may warn about a new app: More info → Run anyway.</div>
-    <div class="note"><b>Verify</b><a href="https://github.com/filobus97/nitor-brightness-controll/releases/latest/download/SHA256SUMS.txt">SHA-256 checksums</a> · <a href="https://github.com/filobus97/nitor-brightness-controll/releases">All releases</a></div>
+    <div class="note"><b>Verify</b><a href="https://github.com/solxii/nitor-brightness-control/releases/latest/download/SHA256SUMS.txt">SHA-256 checksums</a> · <a href="https://github.com/solxii/nitor-brightness-control/releases">All releases</a></div>
   </div>
 </section>
 
 </main>
 
 <footer class="wrap">
-  Nitor is free and open source under the <a href="https://github.com/filobus97/nitor-brightness-controll/blob/main/LICENSE">GPL-3.0</a> ·
-  <a href="https://github.com/filobus97/nitor-brightness-controll">GitHub</a> ·
+  Nitor is free and open source under the <a href="https://github.com/solxii/nitor-brightness-control/blob/main/LICENSE">GPL-3.0</a> ·
+  <a href="https://github.com/solxii/nitor-brightness-control">GitHub</a> ·
   <a href="https://ko-fi.com/pippo97" rel="noopener">Support me and this project on Ko-fi</a><br>
   No telemetry. The network is used only for update checks and the opt-in weather.
 </footer>
 
 <script>
 // Show the current version next to "Download" (optional; the links work without it).
-fetch("https://api.github.com/repos/filobus97/nitor-brightness-controll/releases/latest")
+fetch("https://api.github.com/repos/solxii/nitor-brightness-control/releases/latest")
   .then(r => r.ok ? r.json() : null)
   .then(d => { if (d && d.tag_name) document.getElementById("ver").textContent = d.tag_name; })
   .catch(() => {});
