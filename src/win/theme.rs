@@ -1,12 +1,19 @@
 //! App and taskbar theme from the registry and DWM.
 
-use crate::color::{Rgb, mix};
+use crate::color::{Rgb, luminance, mix};
 use std::sync::OnceLock;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
+use windows::Win32::Graphics::Gdi::{
+    COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor,
+};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+};
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
 use windows::core::{BOOL, PCSTR, PCWSTR, w};
 
@@ -24,6 +31,49 @@ pub struct Theme {
     pub accent: Rgb,
     /// Build ≥ 22000.
     pub is_win11: bool,
+    /// The system colors while high contrast is on: then they replace the SOLXII palette.
+    pub contrast: Option<Contrast>,
+}
+
+/// High contrast system colors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Contrast {
+    pub window: Rgb,
+    pub text: Rgb,
+    /// Selected and active things (Nitor's accent), and the text on them.
+    pub highlight: Rgb,
+    pub highlight_text: Rgb,
+}
+
+fn read_contrast() -> Option<Contrast> {
+    let mut hc = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `hc` is valid for the call and its size is passed.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            hc.cbSize,
+            Some(&mut hc as *mut HIGHCONTRASTW as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .ok()?;
+    }
+    if !hc.dwFlags.contains(HCF_HIGHCONTRASTON) {
+        return None;
+    }
+    let sys = |index| {
+        // SAFETY: plain system color query.
+        let c = unsafe { GetSysColor(index) };
+        Rgb::new(c as u8, (c >> 8) as u8, (c >> 16) as u8)
+    };
+    Some(Contrast {
+        window: sys(COLOR_WINDOW),
+        text: sys(COLOR_WINDOWTEXT),
+        highlight: sys(COLOR_HIGHLIGHT),
+        highlight_text: sys(COLOR_HIGHLIGHTTEXT),
+    })
 }
 
 const PERSONALIZE: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
@@ -100,29 +150,39 @@ pub fn cobalt(light: bool) -> Rgb {
 impl Theme {
     /// Accent for switches, sliders and buttons in app windows (Settings).
     pub fn app_accent(&self) -> Rgb {
-        cobalt(self.apps_light)
+        self.contrast
+            .map_or_else(|| cobalt(self.apps_light), |c| c.highlight)
     }
 
     /// Accent for the tray surfaces (flyout, support popup), which follow the Windows mode.
     pub fn tray_accent(&self) -> Rgb {
-        cobalt(self.taskbar_light)
+        self.contrast
+            .map_or_else(|| cobalt(self.taskbar_light), |c| c.highlight)
     }
 
     pub fn read() -> Theme {
         let user = |name| read_dword(HKEY_CURRENT_USER, PERSONALIZE, name);
         let is_win11 = read_build_number().is_some_and(|b| b >= 22000);
+        let contrast = read_contrast();
+        // High contrast: light or dark follows the window color of the scheme, everywhere
+        // (the light/dark settings do not apply to it).
+        let hc_light = contrast.map(|c| luminance(c.window) > 0.5);
         Theme {
-            apps_light: user(w!("AppsUseLightTheme")).unwrap_or(1) != 0,
+            apps_light: hc_light.unwrap_or(user(w!("AppsUseLightTheme")).unwrap_or(1) != 0),
             // Absent value: the Windows 10 taskbar defaults to dark.
-            taskbar_light: user(w!("SystemUsesLightTheme")).unwrap_or(0) != 0,
-            taskbar_accent: user(w!("ColorPrevalence")).unwrap_or(0) != 0,
+            taskbar_light: hc_light.unwrap_or(user(w!("SystemUsesLightTheme")).unwrap_or(0) != 0),
+            taskbar_accent: contrast.is_none() && user(w!("ColorPrevalence")).unwrap_or(0) != 0,
             accent: read_accent(),
             is_win11,
+            contrast,
         }
     }
 
     /// Approximate taskbar background color used for the contrast safeguard.
     pub fn taskbar_bg(&self) -> Rgb {
+        if let Some(c) = self.contrast {
+            return c.window;
+        }
         if self.taskbar_accent {
             // Windows paints a darker shade of the accent.
             return mix(self.accent, Rgb::BLACK, 0.4);

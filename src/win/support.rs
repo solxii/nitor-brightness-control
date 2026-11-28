@@ -10,6 +10,7 @@
 use super::flyout::{Rect, Target, colors, create_window, make_target, rounded, set_dwm_int};
 use super::icon::{color_f, has_family};
 use super::theme::Theme;
+use super::uia::{self, Element, Op, Role};
 use super::util;
 use crate::color::{Rgb, text_on};
 use crate::i18n::{Key, Lang, tr};
@@ -33,9 +34,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, Tr
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetClientRect, GetSystemMetrics, HWND_TOPMOST, IDC_ARROW,
     KillTimer, LoadCursorW, RegisterClassExW, SM_CXSCREEN, SM_CYSCREEN, SWP_NOACTIVATE,
-    SWP_SHOWWINDOW, SetTimer, SetWindowPos, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONDOWN,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    SWP_SHOWWINDOW, SetTimer, SetWindowPos, WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT,
+    WM_LBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_TIMER, WNDCLASSEXW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 use windows_numerics::Vector2;
@@ -94,7 +95,7 @@ fn class_name() -> Vec<u16> {
     util::wide("NitorSupport")
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hit {
     None,
     Check,
@@ -253,7 +254,99 @@ pub fn show(anchor: Option<POINT>, lang: Lang) -> bool {
         );
         SetTimer(Some(hwnd), TIMER_CLOSE, AUTO_CLOSE_MS, None);
     }
+    // It does not take the focus, so screen readers are told about it instead. Everything
+    // in it is also in Settings (Ko-fi button, the reminders switch).
+    let said = format!(
+        "{}. {}",
+        tr(lang, Key::SupportTitle),
+        tr(lang, Key::SupportText)
+    );
+    uia::announce(hwnd, &UIA, &said);
     true
+}
+
+// ---------------------------------------------------------------------------
+// UI Automation
+// ---------------------------------------------------------------------------
+
+static UIA: uia::Source = uia::Source {
+    elements: uia_elements,
+    act: uia_act,
+};
+
+fn hit_id(hit: Hit) -> i32 {
+    uia::id_of(&format!("{hit:?}"))
+}
+
+fn uia_elements() -> Option<Vec<Element>> {
+    with_state(|st| {
+        let l = Layout::new(st.scale());
+        let rect = |r: Rect| RECT {
+            left: r.l.round() as i32,
+            top: r.t.round() as i32,
+            right: r.r.round() as i32,
+            bottom: r.b.round() as i32,
+        };
+        let t = |k: Key| tr(st.lang, k).to_string();
+        let mut check = Element::new(
+            hit_id(Hit::Check),
+            Role::CheckBox,
+            t(Key::LblDontRemind),
+            rect(l.check),
+        );
+        check.checked = st.dont_remind;
+        vec![
+            Element::new(
+                uia::id_of("title"),
+                Role::Text,
+                t(Key::SupportTitle),
+                rect(l.title),
+            ),
+            Element::new(
+                uia::id_of("body"),
+                Role::Text,
+                t(Key::SupportText),
+                rect(l.body),
+            ),
+            check,
+            Element::new(
+                hit_id(Hit::NotNow),
+                Role::Button,
+                t(Key::BtnNotNow),
+                rect(l.not_now),
+            ),
+            Element::new(
+                hit_id(Hit::Kofi),
+                Role::Button,
+                t(Key::BtnSupport),
+                rect(l.kofi),
+            ),
+        ]
+    })
+}
+
+fn uia_act(id: i32, op: Op) {
+    let hit = [Hit::Check, Hit::NotNow, Hit::Kofi]
+        .into_iter()
+        .find(|&h| hit_id(h) == id);
+    match (hit, op) {
+        (Some(Hit::Kofi), Op::Invoke) => finish(Reason::Kofi),
+        (Some(Hit::NotNow), Op::Invoke) => finish(Reason::NotNow),
+        (Some(Hit::Check), Op::Toggle) => {
+            if let Some(hwnd) = with_state(|st| {
+                st.dont_remind = !st.dont_remind;
+                st.hwnd
+            }) {
+                restart_timer(hwnd);
+                // SAFETY: our own window.
+                unsafe {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                uia::value_changed(hwnd, &UIA, id);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Close without reporting (shutdown); whether it was open.
@@ -441,7 +534,7 @@ impl State {
         }
         let l = Layout::new(self.scale());
         let s = l.scale;
-        let colors = colors(self.theme.taskbar_light, self.acrylic);
+        let colors = colors(&self.theme, self.acrylic);
         let accent = self.theme.tray_accent();
         let (Some((_, fonts)), Some(target)) = (&self.fonts, &self.target) else {
             return;
@@ -566,6 +659,7 @@ impl Drop for State {
         // Release the render target before its window goes away.
         self.target = None;
         self.fonts = None;
+        uia::disconnect(self.hwnd);
         // SAFETY: our own window, destroyed once on the thread that created it; this also
         // discards its auto-close timer.
         unsafe {
@@ -606,6 +700,13 @@ unsafe extern "system" fn wnd_proc(
         }
         WM_ERASEBKGND => return LRESULT(1),
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE),
+        WM_GETOBJECT => {
+            if let Some(r) = uia::get_object(hwnd, wparam, lparam, &UIA) {
+                return r;
+            }
+            // SAFETY: default processing with the arguments we were given.
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         WM_TIMER if wparam.0 == TIMER_CLOSE => finish(Reason::Timeout),
         WM_DPICHANGED => {
             let dpi = (wparam.0 & 0xFFFF) as u32;

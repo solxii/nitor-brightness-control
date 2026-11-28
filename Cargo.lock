@@ -29,6 +29,7 @@ name = "nitor"
 version = "0.4.6"
 dependencies = [
  "windows",
+ "windows-core",
  "windows-numerics",
  "winresource",
 ]

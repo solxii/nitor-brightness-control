@@ -29,6 +29,27 @@ fn ctl(c: ColorCtl) -> Ctl {
     Ctl::Auto(AutoCtl::Color(c))
 }
 
+pub(super) fn role(c: ColorCtl) -> Role {
+    match c {
+        ColorCtl::Enabled | ColorCtl::Warm => Role::CheckBox,
+        ColorCtl::Day | ColorCtl::Night => Role::Slider,
+        ColorCtl::Method(..) => Role::Radio,
+        ColorCtl::WarmRange | ColorCtl::NightLight | ColorCtl::Restore(_) => Role::Button,
+    }
+}
+
+pub(super) fn same_group(a: ColorCtl, b: ColorCtl) -> bool {
+    matches!((a, b), (ColorCtl::Method(i, _), ColorCtl::Method(j, _)) if i == j)
+}
+
+/// "Restore monitor colors" sits under a note, not in its monitor's titled row.
+pub(super) fn monitor(c: ColorCtl) -> Option<usize> {
+    match c {
+        ColorCtl::Restore(i) => Some(i),
+        _ => None,
+    }
+}
+
 impl State {
     pub(super) fn color_layout(&self, b: &mut Builder) {
         use PlusKey as K;
@@ -84,6 +105,47 @@ impl State {
             }
         }
         b.end_card(SECTION_GAP);
+    }
+
+    pub(super) fn color_checked(&self, c: ColorCtl) -> bool {
+        let a = &self.snap.config.auto;
+        match c {
+            ColorCtl::Enabled => a.color_enabled,
+            ColorCtl::Warm => a.experimental_warm,
+            _ => false,
+        }
+    }
+
+    pub(super) fn color_selected(&self, c: ColorCtl) -> bool {
+        matches!(c, ColorCtl::Method(i, p) if self.method_pref(i) == p)
+    }
+
+    /// A temperature slider: kelvin, from the warmest allowed now.
+    pub(super) fn color_range(&self, c: ColorCtl) -> Option<uia::Range> {
+        if !matches!(c, ColorCtl::Day | ColorCtl::Night) {
+            return None;
+        }
+        let floor = if self.snap.config.auto.experimental_warm {
+            UI_MIN_K
+        } else {
+            WARM_LIMIT_K
+        };
+        Some(uia::Range {
+            value: f64::from(self.kelvin_of(c)),
+            min: f64::from(floor),
+            max: f64::from(MAX_K),
+            step: f64::from(STEP_K),
+        })
+    }
+
+    pub(super) fn color_label(&self, c: ColorCtl) -> Option<String> {
+        match c {
+            ColorCtl::WarmRange | ColorCtl::NightLight | ColorCtl::Restore(_) => {
+                Some(self.color_btn_label(c))
+            }
+            ColorCtl::Method(_, p) => Some(self.method_seg_label(p)),
+            _ => None,
+        }
     }
 
     fn method_pref(&self, i: usize) -> ColorMethodPref {

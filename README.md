@@ -92,15 +92,15 @@ Nitor talks to monitors over DDC/CI. If a monitor doesn't get an icon or shows "
 
 ## Accessibility
 
-Nitor follows the [SOLXII accessibility requirements](https://solxii.github.io/principles) (keyboard, screen readers, voice control, contrast). Where it stands today:
+Nitor follows the [SOLXII accessibility requirements](https://solxii.github.io/principles) (keyboard, screen readers, voice control, contrast).
 
-- **Tray icons and tray menu:** work with the keyboard (Win+B, arrows, Enter, the menu key) and with screen readers; each icon's tooltip says the monitor and its brightness.
-- **Flyout:** the sliders work with the keyboard (Tab, arrows, Page Up/Down, Home/End, Esc) with a visible focus ring. The color dots and footer buttons can't be reached by keyboard yet.
-- **Settings window and the support popup:** mouse only for now, except the text fields; the Settings scrollbar is a standard Windows scrollbar.
-- **Screen readers and voice control (Narrator, NVDA, Voice Access):** the flyout, Settings and the support popup are drawn by Nitor itself and don't expose their controls to them yet. The command line (`Nitor.exe b 50`, see above) is a full alternative meanwhile.
-- **High contrast mode:** not followed yet.
+- **Keyboard:** everything works without a mouse. Tray icons and menu: Win+B, arrows, Enter, the menu key. Flyout and Settings: Tab and Shift+Tab move between controls, arrows change sliders and choices (Page Up/Down and Home/End for bigger steps), Space or Enter activates, Esc closes. The focused control has a visible ring.
+- **Screen readers and voice control:** the flyout, Settings and the support popup expose every control through UI Automation, with its name, role and value, so Narrator, NVDA and Voice Access can read and use them. Each tray icon's tooltip says the monitor and its brightness.
+- **High contrast:** Nitor switches to the system colors.
+- **Support popup:** it never takes the focus and closes by itself after a minute; screen readers announce it. Everything in it is also in Settings (the Ko-fi button and the reminders switch).
+- **Command line:** `Nitor.exe b 50` and the other commands above are another way to do everything.
 
-Planned: UI Automation for the flyout, Settings and popup (names, roles, values, so screen readers and Voice Access work), full keyboard navigation in Settings and the popup, and high-contrast colors.
+Found something that doesn't work with your setup? Please open an issue.
 
 ## Building
 

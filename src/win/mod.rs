@@ -4,6 +4,7 @@
 //! - `icon` + `theme`: tray icon rendering and taskbar/app theme.
 //! - `flyout` + `settings` + `support`: the Direct2D flyout, the Settings window and the support reminder popup.
 //! - `http` + `update`: WinHTTP GET helper; release check and self-update.
+//! - `uia`: UI Automation for the custom-drawn windows (screen readers, voice control).
 //! - `tray`, `wheel`, `instance`, `autostart`, `util`: small Win32 wrappers.
 
 pub mod app;
@@ -22,6 +23,7 @@ pub mod settings;
 pub mod support;
 pub mod theme;
 pub mod tray;
+pub mod uia;
 pub mod update;
 pub mod util;
 pub mod wheel;

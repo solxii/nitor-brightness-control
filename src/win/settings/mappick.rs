@@ -187,7 +187,7 @@ fn create(
                 icon_font: "Segoe UI",
                 fonts: None,
                 target: None,
-                pal: pal(theme.apps_light, false),
+                pal: pal(&theme, false),
                 accent: theme.app_accent(),
                 lang,
                 dpi,

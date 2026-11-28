@@ -71,7 +71,7 @@ fn from_linear(c: f32) -> u8 {
     (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-fn luminance(c: Rgb) -> f32 {
+pub fn luminance(c: Rgb) -> f32 {
     0.2126 * to_linear(c.r) + 0.7152 * to_linear(c.g) + 0.0722 * to_linear(c.b)
 }
 

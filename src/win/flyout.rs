@@ -13,13 +13,14 @@
 
 use super::icon::{color_f, has_family};
 use super::theme::Theme;
+use super::uia::{self, Element, Op, Role};
 use super::util;
 #[cfg(feature = "plus")]
-use crate::auto::color::{MAX_K, kelvin_step, step_kelvin, tint, ui_steps};
+use crate::auto::color::{MAX_K, UI_STEP_K, kelvin_step, step_kelvin, tint, ui_steps};
 use crate::color::{PALETTE, Rgb, text_on};
 #[cfg(feature = "plus")]
 use crate::i18n::PlusKey;
-use crate::i18n::{Key, Lang, tr};
+use crate::i18n::{Key, Lang, tr, tr_with};
 use crate::link::link_master;
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
@@ -42,16 +43,17 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_TAB,
-    VK_UP,
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
+    VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, HWND_TOPMOST, IDC_ARROW,
     LoadCursorW, RegisterClassExW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
     SetForegroundWindow, SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE,
-    WM_CAPTURECHANGED, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_CAPTURECHANGED, WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSEXW, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, w};
 use windows_numerics::Vector2;
@@ -165,6 +167,9 @@ pub fn show(
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
     }
+    if let Some(f) = with_state(|st| st.focus).flatten() {
+        uia::focus_changed(hwnd, &UIA, hit_id(f));
+    }
 }
 
 /// New values/colors while open. Does not disturb a drag in progress.
@@ -254,6 +259,9 @@ impl Rect {
     }
     pub(super) fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.l && x < self.r && y >= self.t && y < self.b
+    }
+    pub(super) fn cx(&self) -> f32 {
+        (self.l + self.r) / 2.0
     }
     pub(super) fn cy(&self) -> f32 {
         (self.t + self.b) / 2.0
@@ -424,8 +432,17 @@ pub(super) struct Colors {
     thumb: Rgb,
 }
 
-pub(super) fn colors(light: bool, acrylic: bool) -> Colors {
-    let (bg, text, thumb, footer) = if light {
+pub(super) fn colors(theme: &Theme, acrylic: bool) -> Colors {
+    if let Some(c) = theme.contrast {
+        // High contrast: the scheme's own colors, opaque.
+        return Colors {
+            bg: (c.window, 1.0),
+            footer: 0.0,
+            text: c.text,
+            thumb: c.window,
+        };
+    }
+    let (bg, text, thumb, footer) = if theme.taskbar_light {
         (
             Rgb::new(0xF9, 0xF9, 0xF9),
             Rgb::new(0x1B, 0x1B, 0x1B),
@@ -512,7 +529,8 @@ struct State {
     #[cfg(feature = "plus")]
     color_moved: bool,
     picker: Option<usize>,
-    focus: Option<Slider>,
+    /// Keyboard focus: a slider, thumb handle, color dot or swatch, or a footer control.
+    focus: Option<Hit>,
     focus_visible: bool,
     hover: Hit,
     tracking_leave: bool,
@@ -543,21 +561,39 @@ fn emit(action: Option<Action>) {
 
 impl State {
     /// The sliders the keyboard can reach, in Tab order.
-    fn focusable(&self) -> Vec<Slider> {
-        let rows = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| r.enabled && r.value.is_some())
-            .map(|(i, _)| Slider::Row(i));
-        let order = self
-            .linked
-            .then_some(Slider::Master)
-            .into_iter()
-            .chain(rows);
+    fn focusable(&self) -> Vec<Hit> {
+        let mut order = Vec::new();
+        if self.linked {
+            order.push(Hit::Slider(Slider::Master));
+        }
+        for (i, r) in self.rows.iter().enumerate() {
+            order.push(Hit::Dot(i));
+            if self.picker == Some(i) {
+                let k = PALETTE.iter().position(|&c| c == r.color).unwrap_or(0);
+                order.push(Hit::Swatch(i, k));
+            }
+            if r.enabled && r.value.is_some() {
+                order.push(Hit::Slider(Slider::Row(i)));
+                if self.linked {
+                    order.push(Hit::Handle(i, Handle::Min));
+                    order.push(Hit::Handle(i, Handle::Max));
+                }
+            }
+        }
         #[cfg(feature = "plus")]
-        let order = order.chain(self.color.map(|_| Slider::Color));
-        order.collect()
+        if self.color.is_some() {
+            order.push(Hit::Slider(Slider::Color));
+        }
+        order.extend([Hit::Link, Hit::Rescan, Hit::Settings]);
+        order
+    }
+
+    /// The focused slider, for the wheel.
+    fn focused_slider(&self) -> Option<Slider> {
+        match self.focus {
+            Some(Hit::Slider(id)) => Some(id),
+            _ => None,
+        }
     }
 
     fn scale(&self) -> f32 {
@@ -737,7 +773,11 @@ impl State {
             self.color_moved = false;
         }
         self.recompute_master();
-        self.focus = self.focusable().first().copied();
+        // The first slider, so arrow keys work right away.
+        self.focus = self
+            .focusable()
+            .into_iter()
+            .find(|h| matches!(h, Hit::Slider(_)));
         self.focus_visible = false;
 
         // SAFETY: plain monitor queries with valid out-pointers.
@@ -948,9 +988,17 @@ impl State {
 
     fn mouse_down(&mut self, x: i32, y: i32) -> Option<Action> {
         self.focus_visible = false;
-        match self.hit(x, y) {
+        let hit = self.hit(x, y);
+        if matches!(hit, Hit::Slider(_) | Hit::Handle(..)) {
+            self.focus = Some(hit);
+        }
+        self.press(hit, x)
+    }
+
+    /// Act on `hit` as a click at `x` would (a slider starts a drag there).
+    fn press(&mut self, hit: Hit, x: i32) -> Option<Action> {
+        match hit {
             Hit::Slider(id) => {
-                self.focus = Some(id);
                 self.drag = Some(Drag::Slider(id));
                 self.drag_to(x)
             }
@@ -968,16 +1016,22 @@ impl State {
             }
             Hit::Swatch(i, k) => {
                 self.picker = None;
-                let row = self.rows.get_mut(i)?;
-                row.color = PALETTE[k];
-                Some(Action::SetColor(row.uid, PALETTE[k]))
+                if matches!(self.focus, Some(Hit::Swatch(..))) {
+                    self.focus = Some(Hit::Dot(i));
+                }
+                self.pick(i, k)
             }
             Hit::Link => {
                 self.linked = !self.linked;
                 self.master_touched = false;
                 self.recompute_master();
-                if !self.linked && self.focus == Some(Slider::Master) {
-                    self.focus = None;
+                if !self.linked
+                    && matches!(
+                        self.focus,
+                        Some(Hit::Slider(Slider::Master) | Hit::Handle(..))
+                    )
+                {
+                    self.focus = Some(Hit::Link);
                 }
                 Some(Action::SetLinked(self.linked))
             }
@@ -987,10 +1041,21 @@ impl State {
         }
     }
 
+    /// Give monitor `i` palette color `k`.
+    fn pick(&mut self, i: usize, k: usize) -> Option<Action> {
+        let row = self.rows.get_mut(i)?;
+        let color = *PALETTE.get(k)?;
+        if row.color == color {
+            return None;
+        }
+        row.color = color;
+        Some(Action::SetColor(row.uid, color))
+    }
+
     fn wheel(&mut self, x: i32, y: i32, delta: i32, fine: bool) -> Option<Action> {
         let id = match self.hit(x, y) {
             Hit::Slider(id) => id,
-            _ => self.focus?,
+            _ => self.focused_slider()?,
         };
         self.wheel_rem += delta;
         let notches = self.wheel_rem / 120;
@@ -1017,32 +1082,298 @@ impl State {
             return (None, true);
         }
         let order = self.focusable();
+        let pos = self
+            .focus
+            .and_then(|f| order.iter().position(|&h| same_place(h, f)));
         if vk == VK_TAB.0 {
-            if !order.is_empty() {
-                let pos = order.iter().position(|&s| Some(s) == self.focus);
-                let n = order.len();
-                let next = match (pos, shift) {
-                    (None, _) => 0,
-                    (Some(p), false) => (p + 1) % n,
-                    (Some(p), true) => (p + n - 1) % n,
-                };
-                self.focus = Some(order[next]);
-            }
+            let n = order.len();
+            let next = match (pos, shift) {
+                (None, false) => 0,
+                (None, true) => n - 1,
+                (Some(p), false) => (p + 1) % n,
+                (Some(p), true) => (p + n - 1) % n,
+            };
+            self.focus = order.get(next).copied();
             return (None, false);
         }
-        let Some(id) = self.focus.filter(|f| order.contains(f)) else {
+        let (Some(_), Some(focus)) = (pos, self.focus) else {
             return (None, false);
         };
-        let action = match vk {
-            v if v == VK_LEFT.0 || v == VK_DOWN.0 => self.nudge(id, -1),
-            v if v == VK_RIGHT.0 || v == VK_UP.0 => self.nudge(id, 1),
-            v if v == VK_PRIOR.0 => self.nudge(id, 10),
-            v if v == VK_NEXT.0 => self.nudge(id, -10),
-            v if v == VK_HOME.0 => self.set_value(id, 0),
-            v if v == VK_END.0 => self.set_value(id, self.max_of(id)),
+        let activate = vk == VK_RETURN.0 || vk == VK_SPACE.0;
+        // Arrows: -1 left/down, +1 right/up; pages: ten; Home/End: the ends.
+        let delta = match vk {
+            v if v == VK_LEFT.0 || v == VK_DOWN.0 => Some(-1),
+            v if v == VK_RIGHT.0 || v == VK_UP.0 => Some(1),
+            v if v == VK_PRIOR.0 => Some(10),
+            v if v == VK_NEXT.0 => Some(-10),
+            _ => None,
+        };
+        let action = match focus {
+            Hit::Slider(id) => match vk {
+                v if v == VK_HOME.0 => self.set_value(id, 0),
+                v if v == VK_END.0 => self.set_value(id, self.max_of(id)),
+                _ => delta.and_then(|d| self.nudge(id, d)),
+            },
+            Hit::Handle(i, which) => {
+                let Some(row) = self.rows.get(i) else {
+                    return (None, false);
+                };
+                let v = i32::from(if which == Handle::Min {
+                    row.link_min
+                } else {
+                    row.link_max
+                });
+                let to = match vk {
+                    v if v == VK_HOME.0 => Some(0),
+                    v if v == VK_END.0 => Some(100),
+                    _ => delta.map(|d| v + d),
+                };
+                to.and_then(|t| self.set_range(i, which, t.clamp(0, 100) as u8))
+            }
+            Hit::Swatch(i, k) if !activate => {
+                // Up/left: previous color; down/right: next (vertical arrows read naturally
+                // as moving through a list here).
+                let step = match vk {
+                    v if v == VK_LEFT.0 || v == VK_UP.0 => -1,
+                    v if v == VK_RIGHT.0 || v == VK_DOWN.0 => 1,
+                    _ => return (None, false),
+                };
+                let n = PALETTE.len() as isize;
+                let k = (k as isize + step).rem_euclid(n) as usize;
+                self.focus = Some(Hit::Swatch(i, k));
+                self.pick(i, k)
+            }
+            Hit::None => None,
+            other if activate => self.press(other, 0),
             _ => None,
         };
         (action, false)
+    }
+
+    /// One control's value for screen readers.
+    fn element_for(&self, layout: &Layout, hit: Hit) -> Option<Element> {
+        let lang = self.lang;
+        let row = |i: usize| self.rows.get(i);
+        let rect = |r: Rect| RECT {
+            left: r.l.round() as i32,
+            top: r.t.round() as i32,
+            right: r.r.round() as i32,
+            bottom: r.b.round() as i32,
+        };
+        let percent = |v: u8| uia::Range {
+            value: f64::from(v),
+            min: 0.0,
+            max: 100.0,
+            step: 1.0,
+        };
+        let mut el = match hit {
+            Hit::Slider(id) => {
+                let g = layout.slider(id)?;
+                let name = match id {
+                    Slider::Master => tr(lang, Key::LinkAll).to_string(),
+                    Slider::Row(i) => row(i)?.name.clone(),
+                    #[cfg(feature = "plus")]
+                    Slider::Color => tr(lang, Key::Plus(PlusKey::FlyoutColor)).to_string(),
+                };
+                let mut el = Element::new(hit_id(hit), Role::Slider, name, rect(g.grab));
+                el.range = percent(self.value_of(id).unwrap_or(0));
+                #[cfg(feature = "plus")]
+                if id == Slider::Color {
+                    el.range = uia::Range {
+                        value: f64::from(step_kelvin(self.color.unwrap_or(0), self.color_min)),
+                        min: f64::from(self.color_min),
+                        max: f64::from(step_kelvin(ui_steps(self.color_min), self.color_min)),
+                        step: f64::from(UI_STEP_K),
+                    };
+                }
+                el.enabled = self.value_of(id).is_some()
+                    && match id {
+                        Slider::Row(i) => row(i)?.enabled,
+                        _ => true,
+                    };
+                el
+            }
+            Hit::Handle(i, which) => {
+                let r = row(i)?;
+                let v = if which == Handle::Min {
+                    r.link_min
+                } else {
+                    r.link_max
+                };
+                let end = tr(
+                    lang,
+                    if which == Handle::Min {
+                        Key::A11yMin
+                    } else {
+                        Key::A11yMax
+                    },
+                );
+                let g = &layout.monitors.get(i)?.slider;
+                let name = format!("{}, {end}", r.name);
+                let mut el = Element::new(hit_id(hit), Role::Slider, name, rect(g.handle_rect(v)));
+                el.range = percent(v);
+                el.enabled = r.enabled;
+                el
+            }
+            Hit::Dot(i) => {
+                let name = format!("{}, {}", tr(lang, Key::A11yColor), row(i)?.name);
+                Element::new(
+                    hit_id(hit),
+                    Role::Button,
+                    name,
+                    rect(layout.monitors.get(i)?.dot),
+                )
+            }
+            Hit::Swatch(i, k) => {
+                let name = tr_with(lang, Key::A11ySwatch, &(k + 1).to_string());
+                let r = *layout.monitors.get(i)?.swatches.get(k)?;
+                let mut el = Element::new(hit_id(hit), Role::Radio, name, rect(r));
+                el.selected = row(i)?.color == PALETTE[k];
+                el
+            }
+            Hit::Link => {
+                let name = tr(lang, Key::LinkAll).to_string();
+                let mut el = Element::new(hit_id(hit), Role::CheckBox, name, rect(layout.link));
+                el.checked = self.linked;
+                el
+            }
+            Hit::Rescan => Element::new(
+                hit_id(hit),
+                Role::Button,
+                tr(lang, Key::MenuRescan).to_string(),
+                rect(layout.rescan),
+            ),
+            Hit::Settings => Element::new(
+                hit_id(hit),
+                Role::Button,
+                tr(lang, Key::MenuSettings).to_string(),
+                rect(layout.settings),
+            ),
+            Hit::None => return None,
+        };
+        // SAFETY: plain focus query.
+        let has_focus = unsafe { GetFocus() } == self.hwnd;
+        el.focused = has_focus && self.focus.is_some_and(|f| f == hit);
+        Some(el)
+    }
+
+    /// Everything on screen, top to bottom: the title, each slider with its color dot and
+    /// (while open) palette, then the footer.
+    fn elements(&self) -> Vec<Element> {
+        let layout = self.layout();
+        let mut hits = Vec::new();
+        if self.linked {
+            hits.push(Hit::Slider(Slider::Master));
+        }
+        for (i, b) in layout.monitors.iter().enumerate() {
+            hits.push(Hit::Dot(i));
+            hits.extend((0..b.swatches.len()).map(|k| Hit::Swatch(i, k)));
+            hits.push(Hit::Slider(Slider::Row(i)));
+            if self.linked {
+                hits.extend([Hit::Handle(i, Handle::Min), Hit::Handle(i, Handle::Max)]);
+            }
+        }
+        #[cfg(feature = "plus")]
+        if self.color.is_some() {
+            hits.push(Hit::Slider(Slider::Color));
+        }
+        hits.extend([Hit::Link, Hit::Rescan, Hit::Settings]);
+        let h = layout.header;
+        let title = Element::new(
+            uia::id_of("title"),
+            Role::Text,
+            tr(self.lang, Key::Brightness).to_string(),
+            RECT {
+                left: h.l as i32,
+                top: h.t as i32,
+                right: h.r as i32,
+                bottom: h.b as i32,
+            },
+        );
+        std::iter::once(title)
+            .chain(
+                hits.into_iter()
+                    .filter_map(|h| self.element_for(&layout, h)),
+            )
+            .collect()
+    }
+
+    /// A UIA request on element `id`: the action, and whether to close.
+    fn uia_op(&mut self, id: i32, op: Op) -> Option<Action> {
+        let hit = self
+            .elements_hits()
+            .into_iter()
+            .find(|&h| hit_id(h) == id)?;
+        match (op, hit) {
+            (Op::Focus, _) => {
+                self.focus = Some(hit);
+                self.focus_visible = true;
+                None
+            }
+            (Op::SetValue(v), Hit::Slider(s)) => {
+                #[cfg(feature = "plus")]
+                if s == Slider::Color {
+                    let step = kelvin_step(v.round() as u32, self.color_min);
+                    return self.set_value(s, step);
+                }
+                self.set_value(s, v.round().clamp(0.0, 255.0) as u8)
+            }
+            (Op::SetValue(v), Hit::Handle(i, which)) => {
+                self.set_range(i, which, v.round().clamp(0.0, 100.0) as u8)
+            }
+            (Op::Select, Hit::Swatch(i, k)) => self.pick(i, k),
+            (Op::Invoke | Op::Toggle, h) => self.press(h, 0),
+            _ => None,
+        }
+    }
+
+    fn elements_hits(&self) -> Vec<Hit> {
+        let mut hits = vec![Hit::Link, Hit::Rescan, Hit::Settings];
+        if self.linked {
+            hits.push(Hit::Slider(Slider::Master));
+        }
+        #[cfg(feature = "plus")]
+        hits.push(Hit::Slider(Slider::Color));
+        for (i, _) in self.rows.iter().enumerate() {
+            hits.extend([
+                Hit::Dot(i),
+                Hit::Slider(Slider::Row(i)),
+                Hit::Handle(i, Handle::Min),
+                Hit::Handle(i, Handle::Max),
+            ]);
+            hits.extend((0..PALETTE.len()).map(|k| Hit::Swatch(i, k)));
+        }
+        hits
+    }
+}
+
+/// The same place for Tab: equal, or swatches of one palette.
+fn same_place(a: Hit, b: Hit) -> bool {
+    a == b || matches!((a, b), (Hit::Swatch(i, _), Hit::Swatch(j, _)) if i == j)
+}
+
+fn hit_id(hit: Hit) -> i32 {
+    uia::id_of(&format!("{hit:?}"))
+}
+
+static UIA: uia::Source = uia::Source {
+    elements: uia_elements,
+    act: uia_act,
+};
+
+fn uia_elements() -> Option<Vec<Element>> {
+    with_state(|st| st.elements())
+}
+
+fn uia_act(id: i32, op: Op) {
+    let Some((hwnd, action)) = with_state(|st| (st.hwnd, st.uia_op(id, op))) else {
+        return;
+    };
+    let changed = action.is_some();
+    emit(action);
+    refresh_window();
+    if changed {
+        uia::value_changed(hwnd, &UIA, id);
     }
 }
 
@@ -1072,6 +1403,8 @@ struct Canvas<'a> {
     brush: &'a ID2D1SolidColorBrush,
     fonts: &'a Fonts,
     colors: &'a Colors,
+    /// The focus ring's color.
+    focus: Rgb,
     s: f32,
 }
 
@@ -1111,6 +1444,15 @@ impl Canvas<'_> {
         unsafe {
             self.rt
                 .DrawEllipse(&ellipse(cx, cy, r), self.pen(color, alpha), width, None)
+        };
+    }
+
+    /// A `width` outline centered on `r`'s edge (the focus ring).
+    fn outline(&self, r: Rect, radius: f32, width: f32, color: Rgb) {
+        // SAFETY: as above.
+        unsafe {
+            self.rt
+                .DrawRoundedRectangle(&rounded(r, radius), self.pen(color, 1.0), width, None)
         };
     }
 
@@ -1169,7 +1511,7 @@ impl Canvas<'_> {
         };
         self.circle(tx, g.cy, dot * s, color, a);
         if focused {
-            self.ring(tx, g.cy, (THUMB_R + 3.0) * s, 2.0 * s, c.text, 1.0);
+            self.ring(tx, g.cy, (THUMB_R + 3.0) * s, 2.0 * s, self.focus, 1.0);
         }
         let label = shown.map_or("–".to_string(), |v| v.to_string());
         self.text(&label, &self.fonts.value, g.value, c.text, a);
@@ -1268,7 +1610,7 @@ impl Canvas<'_> {
         self.circle(tx, g.cy, dot * s, Rgb::new(r, gr, b), 1.0);
         self.ring(tx, g.cy, dot * s, 0.5 * s, c.text, 0.4);
         if focused {
-            self.ring(tx, g.cy, (THUMB_R + 3.0) * s, 2.0 * s, c.text, 1.0);
+            self.ring(tx, g.cy, (THUMB_R + 3.0) * s, 2.0 * s, self.focus, 1.0);
         }
         let label = format!("{kelvin} K");
         self.text(&label, &self.fonts.hint, g.value, c.text, 1.0);
@@ -1384,7 +1726,7 @@ impl State {
             return;
         }
         let layout = self.layout();
-        let colors = colors(self.theme.taskbar_light, self.acrylic);
+        let colors = colors(&self.theme, self.acrylic);
         let (Some((_, fonts)), Some(target)) = (&self.fonts, &self.target) else {
             return;
         };
@@ -1393,6 +1735,7 @@ impl State {
             brush: &target.brush,
             fonts,
             colors: &colors,
+            focus: self.theme.tray_accent(),
             s: layout.scale,
         };
         let s = layout.scale;
@@ -1418,7 +1761,8 @@ impl State {
         );
         let hot = |id: Slider| self.hover == Hit::Slider(id);
         let pressed = |id: Slider| self.drag == Some(Drag::Slider(id));
-        let focused = |id: Slider| self.focus_visible && self.focus == Some(id);
+        let focused = |id: Slider| self.focus_visible && self.focus == Some(Hit::Slider(id));
+        let ring_on = |h: Hit| self.focus_visible && self.focus == Some(h);
 
         if let Some(m) = &layout.master {
             let id = Slider::Master;
@@ -1447,6 +1791,22 @@ impl State {
             let look = (hot(id), pressed(id), focused(id));
             let range = self.linked.then_some((row.link_min, row.link_max));
             cv.slider(&b.slider, row.value, row.color, row.enabled, look, range);
+            // Keyboard focus on the dot, a swatch or a calibration handle.
+            if ring_on(Hit::Dot(i)) {
+                cv.ring(b.dot.cx(), b.dot.cy(), 12.0 * s, 2.0 * s, accent, 1.0);
+            }
+            for (k, swatch) in b.swatches.iter().enumerate() {
+                if ring_on(Hit::Swatch(i, k)) {
+                    let r = (SWATCH_R + 6.0) * s;
+                    cv.ring(swatch.cx(), swatch.cy(), r, 2.0 * s, accent, 1.0);
+                }
+            }
+            for (h, v) in [(Handle::Min, row.link_min), (Handle::Max, row.link_max)] {
+                if self.linked && ring_on(Hit::Handle(i, h)) {
+                    let r = b.slider.handle_rect(v);
+                    cv.ring(r.cx(), r.cy(), 9.0 * s, 2.0 * s, accent, 1.0);
+                }
+            }
         }
 
         #[cfg(feature = "plus")]
@@ -1486,6 +1846,15 @@ impl State {
             knob,
             if self.linked { 1.0 } else { 0.8 },
         );
+        if ring_on(Hit::Link) {
+            let r = Rect::new(
+                sw.l - 3.0 * s,
+                sw.t - 3.0 * s,
+                sw.r + 3.0 * s,
+                sw.b + 3.0 * s,
+            );
+            cv.outline(r, (r.b - r.t) / 2.0, 2.0 * s, accent);
+        }
         let label = Rect::new(sw.r + 8.0 * s, layout.link.t, layout.link.r, layout.link.b);
         cv.text(
             tr(self.lang, Key::LinkAll),
@@ -1498,7 +1867,10 @@ impl State {
             (layout.rescan, Hit::Rescan, "\u{E72C}"),
             (layout.settings, Hit::Settings, "\u{E713}"),
         ] {
-            if self.hover == hit {
+            if ring_on(hit) {
+                cv.outline(r, 4.0 * s, 2.0 * s, accent);
+            }
+            if self.hover == hit || ring_on(hit) {
                 // SAFETY: as above.
                 unsafe {
                     cv.rt
@@ -1682,6 +2054,7 @@ impl Drop for State {
         // Release the render target before its window goes away.
         self.target = None;
         self.fonts = None;
+        uia::disconnect(self.hwnd);
         // SAFETY: our own window, destroyed once on the thread that created it.
         unsafe {
             let _ = DestroyWindow(self.hwnd);
@@ -1813,13 +2186,33 @@ unsafe extern "system" fn wnd_proc(
         WM_KEYDOWN => {
             // SAFETY: plain key state query.
             let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
-            let (action, close_it) =
-                with_state(|st| st.key(wparam.0 as u16, shift)).unwrap_or_default();
+            let (action, close_it, before, after) = with_state(|st| {
+                let before = st.focus;
+                let (action, close_it) = st.key(wparam.0 as u16, shift);
+                (action, close_it, before, st.focus)
+            })
+            .unwrap_or((None, false, None, None));
             if close_it {
                 close();
             }
+            let changed = action.is_some();
             emit(action);
             refresh_window();
+            // Tell screen readers where the focus went, or what changed under it.
+            if let Some(f) = after.filter(|_| !close_it) {
+                if before != after {
+                    uia::focus_changed(hwnd, &UIA, hit_id(f));
+                } else if changed {
+                    uia::value_changed(hwnd, &UIA, hit_id(f));
+                }
+            }
+        }
+        WM_GETOBJECT => {
+            if let Some(r) = uia::get_object(hwnd, wparam, lparam, &UIA) {
+                return r;
+            }
+            // SAFETY: default processing with the arguments we were given.
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
         }
         // SAFETY: default processing with the arguments we were given.
         _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },

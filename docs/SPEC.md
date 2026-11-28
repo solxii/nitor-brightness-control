@@ -172,6 +172,14 @@ Nitor is a SOLXII project and follows its design language while staying at home 
 
 ---
 
+### Accessibility
+
+Follows the SOLXII accessibility requirements (WCAG 2.2 AA applied to software, plus UI Automation).
+
+- **Keyboard.** The flyout and Settings keep a focus stop list in reading order: Tab/Shift+Tab cycle it, a segmented choice or palette is one stop with arrows inside, a two-thumb range has one stop per thumb. Arrows, Page Up/Down and Home/End move sliders by their own step; Space/Enter press. Settings hands Tab to and from its native EDITs (subclass → `WM_APP+3`) and scrolls the focused control into view. The focus ring is 2 px cobalt (the highlight color in high contrast), drawn only after a key press.
+- **UI Automation** (`win/uia.rs`). Each custom-drawn window describes its controls as a flat list of elements (role, name, rectangle, state or range) and handles operations on them; `uia.rs` turns that into a fragment root (answering `WM_GETOBJECT`) with one child per element and the Invoke, Toggle, SelectionItem and RangeValue patterns. Providers keep no state: every call asks the window again and fails with `UIA_E_ELEMENTNOTAVAILABLE` when the window or control is gone. They are non-agile with COM threading, so UIA calls them on the UI thread. Names start with the visible label (voice commands match what is shown) and add the monitor's name where rows repeat. Focus moves and value changes raise UIA events; the support popup, which never takes focus, raises a notification. The EDITs get names through `IAccPropServices`.
+- **High contrast.** `Theme` reads `SPI_GETHIGHCONTRAST`; while it is on, the window, text and highlight system colors replace the palette and cobalt, surfaces are opaque, and card outlines use the text color.
+
 ## 6. Architecture
 
 **Rust + `windows-rs`** (raw Win32, Direct2D/DirectWrite, DWM). Static single exe, static CRT, no runtime dependency.

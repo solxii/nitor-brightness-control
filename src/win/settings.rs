@@ -18,6 +18,7 @@
 
 use super::icon::{color_f, has_family};
 use super::theme::Theme;
+use super::uia;
 use super::util;
 use crate::color::{PALETTE, Rgb, text_on};
 use crate::config::{Config, MonitorSettings, TrayStyle};
@@ -51,8 +52,9 @@ use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_ESCAPE, VK_RETURN, VK_TAB,
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
+    VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -60,18 +62,20 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetParent, GetScrollInfo, GetWindowTextW, IDC_ARROW, IsIconic,
     LWA_ALPHA, LoadCursorW, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN,
     SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLBAR_COMMAND, SCROLLINFO,
-    SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SM_CXVSCROLL, SW_HIDE,
-    SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW,
-    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowPos, SetWindowTextW, ShowWindow,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETFONT,
-    WM_SETTINGCHANGE, WM_SIZE, WM_VSCROLL, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
+    SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SM_CXVSCROLL,
+    SPI_SETHIGHCONTRAST, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowPos,
+    SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
+    WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS, WM_SETFONT, WM_SETTINGCHANGE,
+    WM_SIZE, WM_SYSCOLORCHANGE, WM_VSCROLL, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
     WS_EX_LAYERED, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_VSCROLL,
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
+mod access;
 #[cfg(feature = "plus")]
 mod automation;
 #[cfg(feature = "plus")]
@@ -328,6 +332,8 @@ const STYLES: [TrayStyle; 2] = [TrayStyle::Text, TrayStyle::Pill];
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// An EDIT asks its parent to restore the model text (Esc); `lparam` is the EDIT.
 const WM_REVERT: u32 = WM_APP + 1;
+/// From an EDIT: Tab (wparam 1: with Shift) to the next or previous control.
+const WM_TAB_ON: u32 = WM_APP + 3;
 const EDIT_SUBCLASS: usize = 1;
 /// A place search finished (Plus).
 #[cfg(feature = "plus")]
@@ -650,16 +656,30 @@ struct Pal {
     /// Fill of text fields (also the EDIT background: opaque).
     field: Rgb,
     thumb: Rgb,
+    /// Outline of the cards.
+    edge: (Rgb, f32),
 }
 
-fn pal(light: bool, mica: bool) -> Pal {
-    if light {
+fn pal(theme: &Theme, mica: bool) -> Pal {
+    if let Some(c) = theme.contrast {
+        // High contrast: the scheme's own colors, opaque, with visible outlines.
+        return Pal {
+            page: c.window,
+            card: (c.window, 1.0),
+            text: c.text,
+            field: c.window,
+            thumb: c.window,
+            edge: (c.text, 1.0),
+        };
+    }
+    if theme.apps_light {
         Pal {
             page: Rgb::new(0xF3, 0xF3, 0xF3),
             card: (Rgb::WHITE, if mica { 0.7 } else { 1.0 }),
             text: Rgb::new(0x1B, 0x1B, 0x1B),
             field: Rgb::WHITE,
             thumb: Rgb::WHITE,
+            edge: (Rgb::BLACK, 0.12),
         }
     } else {
         Pal {
@@ -672,6 +692,7 @@ fn pal(light: bool, mica: bool) -> Pal {
             text: Rgb::WHITE,
             field: Rgb::new(0x34, 0x34, 0x34),
             thumb: Rgb::new(0x45, 0x45, 0x45),
+            edge: (Rgb::BLACK, 0.12),
         }
     }
 }
@@ -707,6 +728,8 @@ struct Edit {
     hwnd: HWND,
     mon: String,
     kind: Kind,
+    /// Accessible name last given to it.
+    name: String,
 }
 
 struct State {
@@ -736,6 +759,11 @@ struct State {
     hover: Option<Ctl>,
     drag: Option<Drag>,
     tracking_leave: bool,
+    /// Keyboard focus (also set by clicks), whether to draw its ring (after a key), and
+    /// the center line of where it last was (to continue Tab when it goes away).
+    focus: Option<access::Stop>,
+    focus_visible: bool,
+    focus_y: f32,
     /// Monitor (by ID) whose palette is open.
     picker: Option<String>,
     #[cfg(feature = "plus")]
@@ -1089,7 +1117,7 @@ impl State {
 
     fn on_theme_change(&mut self) {
         self.theme = Theme::read();
-        self.pal = pal(self.theme.apps_light, self.mica);
+        self.pal = pal(&self.theme, self.mica);
         set_dark(self.hwnd, !self.theme.apps_light);
         theme_edit(self.hwnd, self.theme.apps_light);
         // SAFETY: a new brush replaces the old one, which is deleted after the EDITs
@@ -1233,6 +1261,13 @@ impl State {
     fn mouse_down(&mut self, x: f32, y: f32) -> Option<Action> {
         let layout = self.layout();
         let ctl = self.hit(&layout, x, y)?;
+        let action = self.press(&layout, ctl, x);
+        self.focus_click(ctl);
+        action
+    }
+
+    /// Act on `ctl` as a click at `x` would (sliders start a drag there).
+    fn press(&mut self, layout: &Layout, ctl: Ctl, x: f32) -> Option<Action> {
         match ctl {
             Ctl::Toggle(t) => {
                 let on = !self.toggle_on(t);
@@ -1252,7 +1287,7 @@ impl State {
             }),
             Ctl::Slider(Slide::Interval) => {
                 self.drag = Some(Drag::Interval);
-                self.drag_to(&layout, x)
+                self.drag_to(layout, x)
             }
             Ctl::Slider(Slide::Range(i)) => {
                 // Grab the nearer handle; on a tie the one that can move toward the click.
@@ -1264,7 +1299,7 @@ impl State {
                 let min = dl < dh || (dl == dh && x < xl);
                 let which = if min { Handle::Min } else { Handle::Max };
                 self.drag = Some(Drag::Handle(i, which));
-                self.drag_to(&layout, x)
+                self.drag_to(layout, x)
             }
             Ctl::Button(b) => match b {
                 Btn::CheckNow => Some(Action::CheckNow),
@@ -1290,7 +1325,7 @@ impl State {
             },
             Ctl::Swatch(i, k) => self.monitor_action(i, MonitorEdit::Color(PALETTE[k])),
             #[cfg(feature = "plus")]
-            Ctl::Auto(c) => self.auto_press(&layout, c, x),
+            Ctl::Auto(c) => self.auto_press(layout, c, x),
         }
     }
 
@@ -1467,6 +1502,7 @@ impl State {
                 hwnd,
                 mon: mon.to_string(),
                 kind,
+                name: String::new(),
             })
         }
     }
@@ -1535,6 +1571,7 @@ impl State {
                 set_text(e.hwnd, &text);
             }
         }
+        self.name_edits(layout);
     }
 
     /// Put the model text back into `edit` (Esc, or input that changes nothing).
@@ -1579,7 +1616,7 @@ impl State {
 }
 
 /// Subclass of the EDITs: Enter, Tab and Esc hand the focus back to the window (which
-/// commits the text); Esc restores the old text first.
+/// commits the text); Esc restores the old text first, Tab then moves on.
 unsafe extern "system" fn edit_proc(
     hwnd: HWND,
     msg: u32,
@@ -1600,6 +1637,10 @@ unsafe extern "system" fn edit_proc(
                         SendMessageW(parent, WM_REVERT, None, Some(LPARAM(hwnd.0 as isize)));
                     }
                     let _ = SetFocus(Some(parent));
+                    if key == VK_TAB.0 {
+                        let shift = GetKeyState(i32::from(VK_SHIFT.0)) < 0;
+                        SendMessageW(parent, WM_TAB_ON, Some(WPARAM(usize::from(shift))), None);
+                    }
                 }
             }
         }
@@ -1708,6 +1749,15 @@ impl Canvas<'_> {
 
     fn pill(&self, r: Rect, color: Rgb, alpha: f32) {
         self.fill(r, (r.b - r.t) / 2.0, color, alpha);
+    }
+
+    /// A `width` outline centered on `r`'s edge (the focus ring).
+    fn outline(&self, r: Rect, radius: f32, width: f32, color: Rgb) {
+        // SAFETY: as above.
+        unsafe {
+            self.rt
+                .DrawRoundedRectangle(&rounded(r, radius), self.pen(color, 1.0), width, None)
+        };
     }
 
     fn switch(&self, r: Rect, on: bool, accent: Rgb) {
@@ -1887,7 +1937,8 @@ impl State {
         unsafe {
             cv.rt.BeginDraw();
             cv.rt.Clear(Some(&color_f(Rgb::BLACK, 0.0)));
-            if !self.mica {
+            // High contrast turns the backdrop off: paint the page ourselves.
+            if !self.mica || self.theme.contrast.is_some() {
                 cv.rt
                     .FillRectangle(&client.d2d(), cv.pen(self.pal.page, 1.0));
             }
@@ -1897,6 +1948,7 @@ impl State {
         for node in &layout.nodes {
             self.draw_node(&cv, node);
         }
+        self.draw_focus(&cv, &layout);
         // SAFETY: as above.
         unsafe { cv.rt.SetTransform(&Matrix3x2::identity()) };
 
@@ -1915,7 +1967,7 @@ impl State {
             }
             Node::Card(r) => {
                 cv.fill(*r, RADIUS * 2.0 * s, pal.card.0, pal.card.1);
-                cv.frame(*r, RADIUS * 2.0 * s, Rgb::BLACK, 0.12);
+                cv.frame(*r, RADIUS * 2.0 * s, pal.edge.0, pal.edge.1);
             }
             Node::Separator(r) => cv.fill(*r, 0.0, pal.text, 0.08),
             Node::Label {
@@ -2179,7 +2231,7 @@ fn create(snap: Snapshot) -> Option<HWND> {
             } else {
                 "Segoe MDL2 Assets"
             };
-            let pal = pal(theme.apps_light, mica);
+            let pal = pal(&theme, mica);
             Some(State {
                 hwnd,
                 hinst,
@@ -2202,6 +2254,9 @@ fn create(snap: Snapshot) -> Option<HWND> {
                 hover: None,
                 drag: None,
                 tracking_leave: false,
+                focus: None,
+                focus_visible: false,
+                focus_y: 0.0,
                 picker: None,
                 #[cfg(feature = "plus")]
                 auto: automation::AutoUi::default(),
@@ -2357,11 +2412,36 @@ unsafe extern "system" fn wnd_proc(
         WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => {
             close(hwnd);
         }
+        WM_KEYDOWN => {
+            // SAFETY: plain key state query.
+            let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
+            let out = with_state(|st| st.key(wparam.0 as u16, shift)).unwrap_or_default();
+            if !out.handled {
+                // SAFETY: default processing with the arguments we were given.
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            }
+            access::finish_key(hwnd, out);
+        }
+        WM_TAB_ON => {
+            let out = with_state(|st| st.key(VK_TAB.0, wparam.0 != 0)).unwrap_or_default();
+            access::finish_key(hwnd, out);
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => invalidate(hwnd),
+        WM_GETOBJECT => {
+            if let Some(r) = uia::get_object(hwnd, wparam, lparam, &access::UIA) {
+                return r;
+            }
+            // SAFETY: default processing with the arguments we were given.
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         WM_CLOSE => close(hwnd),
         WM_COMMAND => {
             let edit = HWND(lparam.0 as *mut c_void);
             match ((wparam.0 >> 16) & 0xFFFF) as u32 {
-                EN_SETFOCUS => invalidate(hwnd),
+                EN_SETFOCUS => {
+                    with_state(|st| st.focus_edit(edit));
+                    invalidate(hwnd);
+                }
                 EN_KILLFOCUS => {
                     let action = with_state(|st| st.commit(edit)).flatten();
                     invalidate(hwnd);
@@ -2392,11 +2472,16 @@ unsafe extern "system" fn wnd_proc(
             // SAFETY: default processing with the arguments we were given.
             return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
         }
-        WM_SETTINGCHANGE if is_color_change(lparam) => {
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE
+            if msg == WM_SYSCOLORCHANGE
+                || is_color_change(lparam)
+                || wparam.0 == SPI_SETHIGHCONTRAST.0 as usize =>
+        {
             with_state(State::on_theme_change);
             invalidate(hwnd);
         }
         WM_DESTROY => {
+            uia::disconnect(hwnd);
             // Dropping the state frees the Direct2D target and the GDI objects.
             STATE.with(|cell| cell.try_borrow_mut().ok().and_then(|mut s| s.take()));
             util::trim_working_set();

@@ -5,6 +5,7 @@ use super::*;
 use crate::auto::geocode::Place;
 use crate::auto::map::round2;
 use crate::win::geo;
+use crate::win::uia::{self, Role};
 
 mod color;
 
@@ -56,7 +57,84 @@ pub(super) struct AutoUi {
     ticket: u64,
 }
 
+/// The kind of control, for the keyboard and UI Automation.
+pub(super) fn auto_role(c: AutoCtl) -> Role {
+    match c {
+        AutoCtl::Enabled | AutoCtl::UseSensor | AutoCtl::Weather => Role::CheckBox,
+        AutoCtl::Day | AutoCtl::Night => Role::Slider,
+        AutoCtl::Override(_) | AutoCtl::Source(_) => Role::Radio,
+        AutoCtl::Color(c) => color::role(c),
+        AutoCtl::Search | AutoCtl::Map | AutoCtl::Adaptive | AutoCtl::Place(_) => Role::Button,
+    }
+}
+
+/// Options of the same choice.
+pub(super) fn same_group(a: AutoCtl, b: AutoCtl) -> bool {
+    match (a, b) {
+        (AutoCtl::Override(_), AutoCtl::Override(_)) | (AutoCtl::Source(_), AutoCtl::Source(_)) => {
+            true
+        }
+        (AutoCtl::Color(x), AutoCtl::Color(y)) => color::same_group(x, y),
+        _ => false,
+    }
+}
+
+/// The monitor a control acts on, when its row does not already name it.
+pub(super) fn auto_monitor(c: AutoCtl) -> Option<usize> {
+    match c {
+        AutoCtl::Color(c) => color::monitor(c),
+        _ => None,
+    }
+}
+
 impl State {
+    pub(super) fn auto_checked(&self, c: AutoCtl) -> bool {
+        let a = &self.snap.config.auto;
+        match c {
+            AutoCtl::Enabled => a.enabled,
+            AutoCtl::UseSensor => a.use_sensor,
+            AutoCtl::Weather => a.weather,
+            AutoCtl::Color(c) => self.color_checked(c),
+            _ => false,
+        }
+    }
+
+    pub(super) fn auto_selected(&self, c: AutoCtl) -> bool {
+        match c {
+            AutoCtl::Override(_) | AutoCtl::Source(_) => self.seg_selected(c),
+            AutoCtl::Color(c) => self.color_selected(c),
+            _ => false,
+        }
+    }
+
+    /// A level or temperature slider's value and bounds.
+    pub(super) fn auto_range(&self, c: AutoCtl) -> Option<uia::Range> {
+        let a = &self.snap.config.auto;
+        let level = |v: u8| uia::Range {
+            value: f64::from(v),
+            min: 0.0,
+            max: 100.0,
+            step: 1.0,
+        };
+        match c {
+            AutoCtl::Day => Some(level(a.day_brightness)),
+            AutoCtl::Night => Some(level(a.night_brightness)),
+            AutoCtl::Color(c) => self.color_range(c),
+            _ => None,
+        }
+    }
+
+    /// The text a control shows itself (option, button or place), if any.
+    pub(super) fn auto_label(&self, c: AutoCtl) -> Option<String> {
+        match c {
+            AutoCtl::Override(_) | AutoCtl::Source(_) => Some(self.seg_label(c)),
+            AutoCtl::Search | AutoCtl::Map | AutoCtl::Adaptive => Some(self.btn_label(c)),
+            AutoCtl::Place(k) => self.auto.places.get(k).map(|p| p.label()),
+            AutoCtl::Color(c) => self.color_label(c),
+            _ => None,
+        }
+    }
+
     fn pt(&self, key: PlusKey) -> String {
         tr(self.lang(), Key::Plus(key)).to_string()
     }

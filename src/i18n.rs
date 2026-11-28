@@ -133,6 +133,14 @@ pub enum Key {
     StateHidden,
     StateNotControllable,
     StateBuiltInOff,
+    /// Accessible names of controls that show no text.
+    A11yMin,
+    A11yMax,
+    A11yMoveUp,
+    A11yMoveDown,
+    A11yColor,
+    /// Palette swatch; `{}` is its number.
+    A11ySwatch,
     /// Nitor Plus Settings strings.
     #[cfg(feature = "plus")]
     Plus(PlusKey),
@@ -207,6 +215,12 @@ const ALL_KEYS: &[Key] = &[
     Key::BtnNotNow,
     Key::LblDontRemind,
     Key::LblSupportReminders,
+    Key::A11yMin,
+    Key::A11yMax,
+    Key::A11yMoveUp,
+    Key::A11yMoveDown,
+    Key::A11yColor,
+    Key::A11ySwatch,
     Key::StateHidden,
     Key::StateNotControllable,
     Key::StateBuiltInOff,
@@ -299,6 +313,12 @@ pub fn tr(lang: Lang, key: Key) -> &'static str {
             Key::StateHidden => "Hidden",
             Key::StateNotControllable => "Not controllable",
             Key::StateBuiltInOff => "Built-in display (control off)",
+            Key::A11yMin => "Minimum",
+            Key::A11yMax => "Maximum",
+            Key::A11yMoveUp => "Move up",
+            Key::A11yMoveDown => "Move down",
+            Key::A11yColor => "Color",
+            Key::A11ySwatch => "Color {}",
             #[cfg(feature = "plus")]
             Key::Plus(k) => plus::tr(Lang::En, k),
         },
@@ -384,6 +404,12 @@ pub fn tr(lang: Lang, key: Key) -> &'static str {
             Key::StateHidden => "Nascosto",
             Key::StateNotControllable => "Non controllabile",
             Key::StateBuiltInOff => "Schermo integrato (controllo disattivato)",
+            Key::A11yMin => "Minimo",
+            Key::A11yMax => "Massimo",
+            Key::A11yMoveUp => "Sposta su",
+            Key::A11yMoveDown => "Sposta giù",
+            Key::A11yColor => "Colore",
+            Key::A11ySwatch => "Colore {}",
             #[cfg(feature = "plus")]
             Key::Plus(k) => plus::tr(Lang::It, k),
         },
@@ -429,6 +455,7 @@ mod tests {
             Key::UpdAvailable,
             Key::UpdCheckFailed,
             Key::HintAlias,
+            Key::A11ySwatch,
         ];
         for lang in [Lang::En, Lang::It] {
             for key in templates {
