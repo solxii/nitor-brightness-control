@@ -16,7 +16,7 @@ use super::theme::Theme;
 use super::util;
 #[cfg(feature = "plus")]
 use crate::auto::color::{MAX_K, kelvin_step, step_kelvin, tint, ui_steps};
-use crate::color::{PALETTE, Rgb};
+use crate::color::{PALETTE, Rgb, text_on};
 #[cfg(feature = "plus")]
 use crate::i18n::PlusKey;
 use crate::i18n::{Key, Lang, tr};
@@ -1396,7 +1396,7 @@ impl State {
             s: layout.scale,
         };
         let s = layout.scale;
-        let accent = self.theme.accent;
+        let accent = self.theme.tray_accent();
         let full = Rect::new(0.0, 0.0, layout.width, layout.height);
 
         // SAFETY: BeginDraw/EndDraw bracket all drawing on this render target.
@@ -1474,7 +1474,11 @@ impl State {
             cv.pill(inner, colors.bg.0, 1.0);
             (5.0 * s, sw.l + 10.0 * s)
         };
-        let knob = if self.linked { Rgb::WHITE } else { colors.text };
+        let knob = if self.linked {
+            text_on(accent)
+        } else {
+            colors.text
+        };
         cv.circle(
             knob_x,
             sw.cy(),

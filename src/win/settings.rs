@@ -1904,7 +1904,7 @@ impl State {
                 if focused {
                     let line =
                         Rect::new(rect.l + 2.0 * s, rect.b - 2.0 * s, rect.r - 2.0 * s, rect.b);
-                    cv.fill(line, s, self.theme.accent, 1.0);
+                    cv.fill(line, s, self.theme.app_accent(), 1.0);
                 }
             }
             Node::Value(text, r) => cv.text(text, &fonts.value, *r, pal.text, 0.85),
@@ -1916,7 +1916,7 @@ impl State {
 
     fn draw_ctl(&self, cv: &Canvas, ctl: Ctl, r: Rect) {
         let (pal, fonts, s) = (cv.pal, cv.fonts, cv.s);
-        let accent = self.theme.accent;
+        let accent = self.theme.app_accent();
         let hot = self.hover == Some(ctl);
         match ctl {
             Ctl::Toggle(t) => cv.switch(r, self.toggle_on(t), accent),
@@ -1992,7 +1992,7 @@ impl State {
 
     /// One option of a segmented choice.
     fn draw_segment(&self, cv: &Canvas, r: Rect, label: &str, selected: bool, hot: bool) {
-        let (pal, s, accent) = (cv.pal, cv.s, self.theme.accent);
+        let (pal, s, accent) = (cv.pal, cv.s, self.theme.app_accent());
         if selected {
             cv.fill(r.inset(2.0 * s), (RADIUS - 1.0) * s, accent, 1.0);
             cv.text(label, &cv.fonts.mid, r, text_on(accent), 1.0);

@@ -434,10 +434,10 @@ impl State {
         let a = &self.snap.config.auto;
         let (pal, fonts, s) = (cv.pal, cv.fonts, cv.s);
         match c {
-            AutoCtl::Enabled => cv.switch(r, a.enabled, self.theme.accent),
-            AutoCtl::UseSensor => cv.switch(r, a.use_sensor, self.theme.accent),
+            AutoCtl::Enabled => cv.switch(r, a.enabled, self.theme.app_accent()),
+            AutoCtl::UseSensor => cv.switch(r, a.use_sensor, self.theme.app_accent()),
             AutoCtl::Weather => {
-                cv.switch(r, a.weather, self.theme.accent);
+                cv.switch(r, a.weather, self.theme.app_accent());
                 if !self.auto_enabled(c) {
                     // Greyed out: veil the switch with the card colour.
                     cv.fill(r, (r.b - r.t) / 2.0, pal.card.0, 0.6);
@@ -451,7 +451,7 @@ impl State {
                 };
                 let pressed = self.drag == Some(Drag::Level(c));
                 let fracs = (0.0, f32::from(level) / 100.0);
-                cv.slider(r, fracs, false, self.theme.accent, (hot, pressed));
+                cv.slider(r, fracs, false, self.theme.app_accent(), (hot, pressed));
             }
             AutoCtl::Override(_) | AutoCtl::Source(_) => {
                 self.draw_segment(cv, r, &self.seg_label(c), self.seg_selected(c), hot)

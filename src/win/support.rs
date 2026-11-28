@@ -11,7 +11,7 @@ use super::flyout::{Rect, Target, colors, create_window, make_target, rounded, s
 use super::icon::{color_f, has_family};
 use super::theme::Theme;
 use super::util;
-use crate::color::Rgb;
+use crate::color::{Rgb, text_on};
 use crate::i18n::{Key, Lang, tr};
 use crate::support::KOFI_URL;
 use std::cell::RefCell;
@@ -442,7 +442,7 @@ impl State {
         let l = Layout::new(self.scale());
         let s = l.scale;
         let colors = colors(self.theme.taskbar_light, self.acrylic);
-        let accent = self.theme.accent;
+        let accent = self.theme.tray_accent();
         let (Some((_, fonts)), Some(target)) = (&self.fonts, &self.target) else {
             return;
         };
@@ -501,7 +501,7 @@ impl State {
                     rt.DrawLine(
                         Vector2::new(x + p0.0 * s, y + p0.1 * s),
                         Vector2::new(x + p1.0 * s, y + p1.1 * s),
-                        pen(Rgb::WHITE, 1.0),
+                        pen(text_on(accent), 1.0),
                         1.6 * s,
                         None,
                     );
@@ -536,7 +536,7 @@ impl State {
             tr(self.lang, Key::BtnSupport),
             &fonts.button,
             l.kofi,
-            Rgb::WHITE,
+            text_on(accent),
             1.0,
         );
         text(

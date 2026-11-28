@@ -201,13 +201,19 @@ impl State {
     pub(super) fn draw_color(&self, cv: &Canvas, c: ColorCtl, r: Rect, hot: bool) {
         let a = &self.snap.config.auto;
         match c {
-            ColorCtl::Enabled => cv.switch(r, a.color_enabled, self.theme.accent),
-            ColorCtl::Warm => cv.switch(r, a.experimental_warm, self.theme.accent),
+            ColorCtl::Enabled => cv.switch(r, a.color_enabled, self.theme.app_accent()),
+            ColorCtl::Warm => cv.switch(r, a.experimental_warm, self.theme.app_accent()),
             ColorCtl::Day | ColorCtl::Night => {
                 let frac =
                     (self.kelvin_of(c).saturating_sub(UI_MIN_K)) as f32 / (MAX_K - UI_MIN_K) as f32;
                 let pressed = self.drag == Some(Drag::Level(AutoCtl::Color(c)));
-                cv.slider(r, (0.0, frac), false, self.theme.accent, (hot, pressed));
+                cv.slider(
+                    r,
+                    (0.0, frac),
+                    false,
+                    self.theme.app_accent(),
+                    (hot, pressed),
+                );
             }
             ColorCtl::WarmRange | ColorCtl::NightLight | ColorCtl::Restore(_) => {
                 self.draw_button(cv, r, &self.color_btn_label(c), hot)

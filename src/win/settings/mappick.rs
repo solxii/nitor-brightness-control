@@ -188,7 +188,7 @@ fn create(
                 fonts: None,
                 target: None,
                 pal: pal(theme.apps_light, false),
-                accent: theme.accent,
+                accent: theme.app_accent(),
                 lang,
                 dpi,
                 view: View::default(),

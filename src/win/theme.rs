@@ -19,6 +19,8 @@ pub struct Theme {
     pub taskbar_light: bool,
     /// `ColorPrevalence`: taskbar painted with the accent color.
     pub taskbar_accent: bool,
+    /// The Windows accent color. Only used to estimate the taskbar color; Nitor's own
+    /// controls use SOLXII cobalt instead (see `app_accent` / `tray_accent`).
     pub accent: Rgb,
     /// Build ≥ 22000.
     pub is_win11: bool,
@@ -85,7 +87,27 @@ fn read_accent() -> Rgb {
     Rgb::new(0x00, 0x78, 0xD4)
 }
 
+/// SOLXII cobalt (lander/DESIGN.md `--cobalt`): the color of everything you can click.
+/// The light-mode value on light surfaces, the dark-mode value on dark ones.
+pub fn cobalt(light: bool) -> Rgb {
+    if light {
+        Rgb::new(0x00, 0x47, 0xAB)
+    } else {
+        Rgb::new(0x5B, 0x8D, 0xEF)
+    }
+}
+
 impl Theme {
+    /// Accent for switches, sliders and buttons in app windows (Settings).
+    pub fn app_accent(&self) -> Rgb {
+        cobalt(self.apps_light)
+    }
+
+    /// Accent for the tray surfaces (flyout, support popup), which follow the Windows mode.
+    pub fn tray_accent(&self) -> Rgb {
+        cobalt(self.taskbar_light)
+    }
+
     pub fn read() -> Theme {
         let user = |name| read_dword(HKEY_CURRENT_USER, PERSONALIZE, name);
         let is_win11 = read_build_number().is_some_and(|b| b >= 22000);
