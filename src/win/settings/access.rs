@@ -57,6 +57,13 @@ pub(super) fn finish_key(hwnd: HWND, out: KeyOut) {
                 Some(LPARAM(-1)),
             );
         }
+    } else if out.moved {
+        // A control of the window itself: the window holds the keyboard focus (a no-op
+        // after a key press; needed when UI Automation moves the focus here).
+        // SAFETY: our own window; no state borrow is held.
+        unsafe {
+            let _ = SetFocus(Some(hwnd));
+        }
     }
     let changed = out.action.is_some();
     emit(out.action);
