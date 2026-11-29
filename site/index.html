@@ -12,9 +12,9 @@
 <body>
   <a class="skip" href="#main">Skip to content</a>
 
-  <header class="site-header dark">
+  <header class="site-header">
     <div class="wrap">
-      <a class="brand" href="#main">
+      <a class="brand" href="index.html">
         <img src="nitor.png" alt="" width="32" height="32">
         <span>Nitor</span>
       </a>
@@ -25,17 +25,16 @@
       </button>
       <nav class="site-nav" id="site-nav" aria-label="Main">
         <ul>
-          <li><a href="#editions">Editions</a></li>
-          <li><a href="#compare">Compare</a></li>
-          <li><a href="#download">Download</a></li>
-          <li><a href="https://github.com/solxii/nitor-brightness-control">Source</a></li>
+          <li><a href="index.html" aria-current="page">Nitor</a></li>
+          <li><a href="compare.html">Compare</a></li>
+          <li><a href="https://solxii.github.io/support.html">Support us</a></li>
         </ul>
       </nav>
     </div>
   </header>
 
   <main id="main">
-    <section class="hero dark" aria-labelledby="intro">
+    <section class="hero" aria-labelledby="intro">
       <div class="wrap">
         <div class="hero-text">
           <p class="label">A SOLXII project</p>
@@ -43,14 +42,14 @@
           <p class="lead">Brightness for every monitor, right in your Windows tray. Tiny, portable, no install.</p>
           <div class="actions">
             <a class="button" href="#download">Download</a>
-            <a class="button-secondary" href="https://github.com/solxii/nitor-brightness-control">Source code</a>
+            <a class="button-secondary" href="compare.html">Compare editions</a>
           </div>
         </div>
         <div class="tray" aria-hidden="true">
           <span class="hint">scroll to adjust</span>
-          <span class="n" style="color: #5B8DEF">80</span>
-          <span class="n" style="color: #E2622F">65</span>
-          <span class="n" style="color: #F4F1EA">100</span>
+          <span class="n" style="color: var(--cobalt)">80</span>
+          <span class="n" style="color: var(--mars)">65</span>
+          <span class="n" style="color: var(--text)">100</span>
           <span class="sep"></span>
           <span class="clock">21:47<br>19/11/2026</span>
         </div>
@@ -96,43 +95,6 @@
       </div>
     </section>
 
-    <section class="section" id="compare" aria-labelledby="compare-title">
-      <div class="wrap">
-        <div class="heading-row">
-          <div>
-            <p class="label">Compare</p>
-            <h2 id="compare-title">Which one is for you</h2>
-            <p>Nitor for simple manual control, Nitor Plus if you want it to adjust itself.</p>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th scope="col">Feature</th><th scope="col" class="c">Nitor</th><th scope="col" class="c">Nitor Plus</th></tr></thead>
-            <tbody>
-              <tr class="group"><td colspan="3"><span>Control</span></td></tr>
-              <tr><td>Brightness at a glance<small>A tray icon per monitor with its live brightness</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Scroll to adjust<small>Hover an icon and scroll</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>One panel for all screens<small>A slider per monitor, in that monitor’s color</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Matched screens<small>Link all monitors to one calibrated slider</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Laptop screen too<small>Optional control of the built-in display</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Keyboard and command line<small>Script it: <code>Nitor.exe Dell b +10</code></small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr class="group"><td colspan="3"><span>Automation</span></td></tr>
-              <tr><td>Follows the sun<small>Brightness follows daylight at your location</small></td><td class="c no">No</td><td class="c">Yes</td></tr>
-              <tr><td>Reads the room<small>Uses the laptop’s ambient light sensor</small></td><td class="c no">No</td><td class="c">Yes</td></tr>
-              <tr><td>Warm evenings<small>Color temperature by software or by the monitor itself</small></td><td class="c no">No</td><td class="c">Yes</td></tr>
-              <tr><td>Cloudy-day aware<small>Dims slightly on overcast days (opt-in)</small></td><td class="c no">No</td><td class="c">Yes</td></tr>
-              <tr class="group"><td colspan="3"><span>Everyday</span></td></tr>
-              <tr><td>Starts with Windows<small>Silently in the tray</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Always up to date<small>Updates itself in place, on your click</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Featherweight<small>Single portable exe, about 0% CPU when idle</small></td><td class="c">0.7 MB</td><td class="c">0.8 MB</td></tr>
-              <tr><td>Private by design<small>No account, no tracking, no telemetry</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Price<small>Both editions, every feature</small></td><td class="c">Free</td><td class="c">Free</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
     <section class="section" id="download" aria-labelledby="download-title">
       <div class="wrap">
         <div class="heading-row">
@@ -162,34 +124,47 @@
       </div>
     </section>
 
-    <section class="section" aria-labelledby="support-title">
+    <section class="section" aria-label="More about Nitor">
       <div class="wrap">
-        <div class="heading-row">
-          <div>
-            <p class="label">Support</p>
-            <h2 id="support-title">Free, and staying free</h2>
-          </div>
+        <div class="link-boxes">
+          <a class="link-box" href="https://github.com/solxii/nitor-brightness-control">
+            <p class="label">Source</p>
+            <h3>Read the code</h3>
+            <p>Every line on GitHub, under GPL-3.0.</p>
+          </a>
+          <a class="link-box" href="https://solxii.github.io/support.html">
+            <p class="label">Support us</p>
+            <h3>Help keep the work going</h3>
+            <p>Report, share, contribute or donate.</p>
+          </a>
         </div>
-        <p>Nitor is free software. If it is useful to you, a donation helps keep it maintained. It is entirely optional and never unlocks anything.</p>
-        <p><a href="https://ko-fi.com/pippo97">Donate on Ko-fi</a> · <a href="https://solxii.github.io/support">Other ways to help</a></p>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer dark">
+  <footer class="site-footer">
     <div class="wrap">
       <div>
-        <p>A <a href="https://solxii.github.io">SOLXII</a> project · <span class="motto-inline">Parva sed diuturna</span></p>
+        <a class="endorse" href="https://solxii.github.io/">
+          <picture>
+            <source srcset="assets/wordmark-dark.svg" media="(prefers-color-scheme: dark)">
+            <img src="assets/wordmark-light.svg" alt="SOLXII website" width="104" height="28">
+          </picture>
+        </a>
+        <p class="motto">A SOLXII project · Parva sed diuturna</p>
       </div>
       <nav aria-label="Footer">
         <ul>
+          <li><a href="index.html" aria-current="page">Nitor</a></li>
+          <li><a href="compare.html">Compare</a></li>
+          <li><a href="https://solxii.github.io/support.html">Support us</a></li>
           <li><a href="https://github.com/solxii/nitor-brightness-control">Source</a></li>
-          <li><a href="https://github.com/solxii/nitor-brightness-control/blob/main/LICENSE">GPL-3.0-or-later</a></li>
-          <li><a href="https://solxii.github.io/principles">SOLXII principles</a></li>
+          <li><a href="https://solxii.github.io/principles.html">SOLXII principles</a></li>
         </ul>
       </nav>
       <div class="small">
         <p>No telemetry. The network is used only for update checks and the opt-in weather. This site uses no cookies and no tracking.</p>
+        <p><a href="https://github.com/solxii/nitor-brightness-control/blob/main/LICENSE">GPL-3.0-or-later</a></p>
       </div>
     </div>
   </footer>

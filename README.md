@@ -2,6 +2,10 @@
 
 A [SOLXII](https://solxii.github.io) project · *Parva sed diuturna*
 
+[Website](https://solxii.github.io/nitor-brightness-control/) · [SOLXII](https://solxii.github.io)
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/pippo97)
+
 Nitor is a lightweight, easy-to-use brightness control for external monitors on Windows, filling the gap Windows leaves.
 
 It's a single portable `.exe` that sits in the notification area with **one tray icon per monitor**, each showing that monitor's brightness as a number in its own color. **Scroll over an icon** to change that monitor's brightness. Hardware brightness is set over DDC/CI, the same way the monitor's own buttons do it.

@@ -1,7 +1,7 @@
 /* Nitor website, in the SOLXII design language.
    Tokens and rules: lander/DESIGN.md. Layout inspired by esa.int:
-   dark header and hero band, section heading rows, bordered card grids,
-   link boxes, dark footer. */
+   hero band, section heading rows, bordered card grids,
+   link boxes, footer. */
 
 @font-face { font-family: "Inter"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/Inter-Regular.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 600; font-style: normal; font-display: swap; src: url("fonts/Inter-SemiBold.woff2") format("woff2"); }
@@ -27,15 +27,7 @@
   color-scheme: light dark;
 }
 
-/* Colour tokens: dark mode, and dark bands (header, hero, footer) in
-   both modes, like esa.int. Same values as DESIGN.md dark mode. */
-.dark {
-  --mars: #E2622F;  --cobalt: #5B8DEF;
-  --bg: #0E0F13;    --surface: #1A1C22;
-  --text: #F4F1EA;  --text-muted: #A3A7B3;
-  --border: #2A2D35;
-  color-scheme: dark;
-}
+/* Colour tokens: dark mode */
 @media (prefers-color-scheme: dark) {
   :root {
     --mars: #E2622F;  --cobalt: #5B8DEF;
@@ -57,7 +49,6 @@ body {
   display: flex; flex-direction: column; min-height: 100vh;
 }
 main { flex: 1; }
-.dark { background: var(--bg); color: var(--text); }
 img, svg { display: block; max-width: 100%; height: auto; }
 h1, h2, h3 { font-weight: 600; margin: 0 0 12px; }
 h1 { font-size: var(--t-2xl); line-height: 1.2; }
@@ -93,7 +84,7 @@ a:hover { text-decoration-thickness: 2px; }
 .lead { font-size: var(--t-lg); line-height: 1.4; }
 .sol { color: var(--mars); font-family: var(--mono); font-weight: 500; }
 
-/* Header: dark bar in both modes */
+/* Header */
 .site-header { border-bottom: 1px solid var(--border); position: relative; z-index: 5; }
 .site-header .wrap {
   display: flex; flex-wrap: wrap; align-items: center;
@@ -213,8 +204,8 @@ a:hover { text-decoration-thickness: 2px; }
 .button:hover { text-decoration: underline; text-decoration-thickness: 2px; }
 .note { font-size: var(--t-sm); color: var(--text-muted); margin-top: 12px; }
 
-/* Footer: dark band in both modes */
-.site-footer { padding: 48px 0 32px; font-size: var(--t-sm); color: var(--text-muted); }
+/* Footer */
+.site-footer { border-top: 1px solid var(--border); padding: 48px 0 32px; font-size: var(--t-sm); color: var(--text-muted); }
 .site-footer .wrap { display: grid; gap: 24px; }
 .site-footer img { height: 28px; width: auto; }
 .site-footer .motto { margin: 8px 0 0; }
@@ -278,6 +269,7 @@ code { font: 400 var(--t-sm)/1.5 var(--mono); }
 @media (min-width: 720px) { .notes { grid-template-columns: repeat(3, 1fr); } }
 .note { border-top: 1px solid var(--border); padding-top: 16px; font-size: var(--t-sm); color: var(--text-muted); }
 .note b { display: block; color: var(--text); font-weight: 600; margin-bottom: 4px; }
-.site-footer .motto-inline { font-family: var(--mono); }
 @media (min-width: 1024px) { .grid.two { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 719px) { .tray .hint { display: none; } }
+.site-footer .endorse { display: inline-block; }
+.compare-next { margin: 32px 0 0; }
