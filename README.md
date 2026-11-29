@@ -1,10 +1,15 @@
+<p align="center">
+  <img src="site/nitor.png" alt="" width="96">
+</p>
+
 # Nitor Brightness Control
 
-A [SOLXII](https://solxii.github.io) project · *Parva sed diuturna*
-
-[Website](https://solxii.github.io/nitor-brightness-control/) · [SOLXII](https://solxii.github.io)
-
-[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/pippo97)
+<p align="center">
+  A <a href="https://solxii.github.io">SOLXII</a> project · <em>Parva sed diuturna</em> · <a href="https://solxii.github.io/nitor-brightness-control/">Website</a>
+</p>
+<p align="center">
+  <a href="https://ko-fi.com/pippo97"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
+</p>
 
 Nitor is a lightweight, easy-to-use brightness control for external monitors on Windows, filling the gap Windows leaves.
 
@@ -129,3 +134,12 @@ Nitor is free and open source. If it's useful to you, you can support me and thi
 ## License
 
 [GPL-3.0-or-later](LICENSE). Nitor is inspired by ClickMonitorDDC, [Twinkle Tray](https://github.com/xanderfrangos/twinkle-tray) and [Monitorian](https://github.com/emoacht/Monitorian), but shares no code with them.
+
+---
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/assets/wordmark-dark.svg">
+    <img src="site/assets/wordmark-light.svg" alt="SOLXII" width="300">
+  </picture>
+</p>
