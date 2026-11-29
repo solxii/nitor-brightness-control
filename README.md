@@ -12,24 +12,41 @@
 </p>
 
 Nitor is a lightweight, easy-to-use brightness control for external monitors on Windows, filling the gap Windows leaves.
+Tiny, portable, no install.
+
+> **Status:** early development. See [`docs/SPEC.md`](docs/SPEC.md) for the design and milestones.
+
+## What it does
 
 It's a single portable `.exe` that sits in the notification area with **one tray icon per monitor**, each showing that monitor's brightness as a number in its own color. **Scroll over an icon** to change that monitor's brightness. Hardware brightness is set over DDC/CI, the same way the monitor's own buttons do it.
 
-- One small native exe: no installer, no runtime, no admin rights, no telemetry. The only network use is the update check (see [Updates](#updates)).
+- One small native exe: no installer, no runtime, no admin rights, no telemetry. The network is used only for the update check and, in Nitor Plus, the opt-in weather and location search (see [Privacy](#privacy)).
 - Brightness only, done well. No overlays or gamma tricks (color temperature is an opt-in Nitor Plus feature).
 - Windows 10 (1809+) and Windows 11, x64 and ARM64.
 - English and Italian, following the Windows display language.
 
-> **Status:** early development. See [`docs/SPEC.md`](docs/SPEC.md) for the design and milestones.
+## What it doesn't do
+
+- Monitors without DDC/CI can't be controlled: Nitor sets the monitor's own brightness, never a software dimming layer (see [Monitors that don't respond](#monitors-that-dont-respond)).
+- No macOS or Linux version, and no Windows before 10 (1809).
+- No automation in Nitor: following the sun, the light sensor and color temperature are in Nitor Plus.
+- Color temperature skips displays in HDR, and gamma ramps stop at 4000 K unless you allow a one-time system change (see [Undoing changes](#undoing-changes)).
+- The exe isn't code-signed yet.
 
 ## Download
 
-Get the exe for your processor from the [Releases](https://github.com/solxii/nitor-brightness-control/releases) page, put it in any folder and run it:
+Windows 10 (1809+) and Windows 11. Put the exe in any folder and run it.
 
-- **`Nitor-x64.exe`**: most PCs (Intel or AMD).
-- **`Nitor-arm64.exe`**: ARM PCs only (Snapdragon, e.g. Surface Pro X, Copilot+ PCs). On an Intel/AMD PC it fails with "This app can't run on your PC".
+| Edition    | Intel or AMD (most PCs) | ARM (Snapdragon) |
+|------------|-------------------------|------------------|
+| Nitor      | [`Nitor-x64.exe`](https://github.com/solxii/nitor-brightness-control/releases/latest/download/Nitor-x64.exe) | [`Nitor-arm64.exe`](https://github.com/solxii/nitor-brightness-control/releases/latest/download/Nitor-arm64.exe) |
+| Nitor Plus | [`NitorPlus-x64.exe`](https://github.com/solxii/nitor-brightness-control/releases/latest/download/NitorPlus-x64.exe) | [`NitorPlus-arm64.exe`](https://github.com/solxii/nitor-brightness-control/releases/latest/download/NitorPlus-arm64.exe) |
 
-Not sure? **Settings → System → About → System type**. The binary isn't code-signed yet, so Windows SmartScreen may warn on first launch ("More info" → "Run anyway").
+The ARM builds run only on ARM PCs (e.g. Surface Pro X, Copilot+ PCs); on an Intel/AMD PC they fail with "This app can't run on your PC". Older versions are on the [Releases](https://github.com/solxii/nitor-brightness-control/releases) page.
+
+Verify your download with the published [SHA-256 checksums](https://github.com/solxii/nitor-brightness-control/releases/latest/download/SHA256SUMS.txt).
+
+Not sure which processor you have? **Settings → System → About → System type**. The binary isn't code-signed yet, so Windows SmartScreen may warn on first launch ("More info" → "Run anyway").
 
 Windows 11 hides new tray icons in the overflow menu. To keep Nitor's icons visible, drag them onto the taskbar, or turn them on in **Settings → Personalization → Taskbar → Other system tray icons**.
 
@@ -91,6 +108,33 @@ For power users everything is also in `Nitor.ini`, next to the exe when that fol
 
 Nitor checks GitHub Releases for a newer version at every start and then at most once a day, and tells you with a tray notification (which Windows may hold back during quiet time or Focus). **Check for updates** shows the result in Settings (General: "Up to date", "vX available" with an **Install** button, or the error); without Settings open it uses a notification. Every check is logged in `Nitor.log`. It never installs anything on its own: choose **Update to x.y.z** in the tray menu to download the new exe, verify its SHA-256 checksum, replace itself and restart. The only data sent is a `Nitor/<version>` user agent; nothing else leaves your PC. To turn the automatic check off, untick **Check for updates automatically** in Settings (`check_updates = false` in `Nitor.ini`). If Nitor sits in a protected folder such as Program Files, Windows asks once for administrator permission to replace the exe; Nitor itself keeps running without it. Decline, and the release page opens instead.
 
+## Privacy
+
+Nitor has no telemetry, no tracking and no account.
+
+Network requests it can make:
+
+| When | Where | What is sent | Opt-in? |
+|---|---|---|---|
+| Update check, at start and then at most once a day | `api.github.com` | Only a `Nitor/<version>` user agent | No, can be turned off in Settings |
+| Installing an update you chose | `github.com` (release files) | The same user agent | Only when you click **Update** |
+| Cloudy-day dimming (Plus), at most every 3 hours | `api.open-meteo.com` | Your location rounded to about 10 km | Yes, off by default |
+| Location search (Plus) | `geocoding-api.open-meteo.com` | The place name you type and the display language | Only when you press **Search** |
+
+Your location, typed in or taken from Windows, stays in `Nitor.ini` and is used on your PC to work out sunrise and sunset. The Ko-fi button only opens the page in your browser.
+
+## Undoing changes
+
+- **Brightness and colors:** brightness stays where you last set it, as with the monitor's own buttons. Monitors set to **Hardware** color get their original values back when you return to 6500 K, turn color off, pause, switch method or exit; **Restore monitor colors** does it at any time.
+- **Start with Windows:** untick it in the tray menu. It removes the `Nitor` value from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+- **Warmer than 4000 K (Plus):** this is the only system-wide change. To undo it, run in an administrator prompt (skip this if another app also needs it):
+
+  ```
+  reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM" /v GdiIcmGammaRange /f
+  ```
+
+- **Remove Nitor completely:** untick **Start with Windows**, exit Nitor, then delete the exe, `Nitor.ini` and `Nitor.log`. They are next to the exe, or in `%APPDATA%\Nitor\` when that folder wasn't writable.
+
 ## Monitors that don't respond
 
 Nitor talks to monitors over DDC/CI. If a monitor doesn't get an icon or shows "–":
@@ -111,7 +155,7 @@ Nitor follows the [SOLXII accessibility requirements](https://solxii.github.io/p
 
 Found something that doesn't work with your setup? Please open an issue.
 
-## Building
+## Building from source
 
 Requires Rust (stable) with the MSVC toolchain on Windows:
 
@@ -121,9 +165,18 @@ cargo build --release
 
 The platform-independent logic (CLI grammar, config, colors, write throttling) builds and tests on any OS with `cargo test`.
 
+Dependencies:
+
+- [`windows`](https://crates.io/crates/windows), [`windows-core`](https://crates.io/crates/windows-core), [`windows-numerics`](https://crates.io/crates/windows-numerics): Microsoft's bindings to the Windows API, the only way Nitor talks to the system.
+- [`winresource`](https://crates.io/crates/winresource) (build only): embeds the icon, manifest and version info in the exe.
+
 ## Releasing
 
 Bump `version` in `Cargo.toml` and merge to `main`: CI publishes `vX.Y.Z` automatically when that release doesn't exist yet (a matching pushed tag, or **Run workflow** with **release** ticked, also work). CI builds both exes and publishes them with `SHA256SUMS.txt`; running copies of Nitor pick the new version up through their update check.
+
+## Contributing
+
+Issues and pull requests are welcome. Contributions are reviewed against the [SOLXII principles](https://solxii.github.io/principles.html).
 
 ## Support
 
@@ -133,7 +186,7 @@ Nitor is free and open source. If it's useful to you, you can support me and thi
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). Nitor is inspired by ClickMonitorDDC, [Twinkle Tray](https://github.com/xanderfrangos/twinkle-tray) and [Monitorian](https://github.com/emoacht/Monitorian), but shares no code with them.
+Nitor is free software, released under the [GNU General Public License v3.0 or later](LICENSE). It is inspired by ClickMonitorDDC, [Twinkle Tray](https://github.com/xanderfrangos/twinkle-tray) and [Monitorian](https://github.com/emoacht/Monitorian), but shares no code with them.
 
 ---
 
