@@ -10,6 +10,7 @@ pub mod cli;
 pub mod color;
 pub mod config;
 pub mod display_id;
+pub mod gesture;
 pub mod hotkey;
 pub mod i18n;
 pub mod json;

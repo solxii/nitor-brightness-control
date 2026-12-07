@@ -272,6 +272,7 @@ pub fn show(anchor: Option<POINT>, lang: Lang) -> bool {
 static UIA: uia::Source = uia::Source {
     elements: uia_elements,
     act: uia_act,
+    scroll: None,
 };
 
 fn hit_id(hit: Hit) -> i32 {

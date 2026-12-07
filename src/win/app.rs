@@ -16,6 +16,7 @@ use super::monitors::{self, FoundMonitor};
 use super::settings::{self, MonitorEdit, MonitorInfo, MonitorState, Snapshot, UpdateStatus};
 use super::support;
 use super::theme::{self, Theme};
+use super::touchpad;
 use super::tray::{self, TrayEvent, WM_APP_TRAY};
 use super::update::{self as updater, InstallError};
 use super::util::log;
@@ -59,7 +60,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, SetTimer, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-    WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_MOUSEMOVE, WM_NULL,
+    WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_INPUT, WM_MOUSEMOVE, WM_NULL,
     WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW,
     WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -1174,6 +1175,7 @@ impl App {
             .filter_map(|m| tray::rect(self.hwnd, m.uid).map(|r| (m.uid, r)))
             .collect();
         wheel::arm(self.hwnd, &rects);
+        touchpad::enable(self.hwnd);
         // SAFETY: plain timer call on our own window.
         unsafe {
             SetTimer(Some(self.hwnd), TIMER_WHEEL, WHEEL_POLL_MS, None);
@@ -1182,6 +1184,7 @@ impl App {
 
     fn stop_wheel(&self) {
         wheel::disarm();
+        touchpad::disable();
         // SAFETY: plain timer call on our own window.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), TIMER_WHEEL);
@@ -2174,6 +2177,11 @@ unsafe extern "system" fn wnd_proc(
 ) -> LRESULT {
     match msg {
         WM_APP_TRAY => on_tray(hwnd, tray::decode(wparam, lparam)),
+        WM_INPUT => {
+            touchpad::on_input(lparam);
+            // SAFETY: WM_INPUT requires DefWindowProc for cleanup.
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         WM_APP_WHEEL => {
             let ev = wheel::decode(wparam, lparam);
             with_app(|a| a.on_wheel(ev));

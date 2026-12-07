@@ -74,6 +74,7 @@ See [`docs/SPEC.md` §16](docs/SPEC.md#16-nitor-plus-automation).
 | Action | Result |
 |---|---|
 | Mouse wheel over an icon | Brightness ± step (default 5) |
+| Two-finger scroll on a touchpad over an icon | Brightness ± step (fingers up = brighter) |
 | Shift + wheel | ± 1 |
 | Left click | Flyout with one slider per monitor; click a color dot to change that monitor's color |
 | Right click | Rescan monitors · Settings · Start with Windows · Control built-in display (laptops) · Exit |
