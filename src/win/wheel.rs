@@ -1,7 +1,8 @@
 //! Mouse wheel over tray icons via a temporary `WH_MOUSE_LL` hook (spec §9).
 //! The hook is installed on, and only called on, the UI thread.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::PtInRect;
@@ -45,6 +46,35 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
+    /// When the hook last delivered a wheel event over an icon (touchpad de-duplication).
+    static LAST_HOOK_WHEEL: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Post a wheel event for icon `uid` to the app window.
+fn post(hwnd: HWND, uid: u32, delta: i32) {
+    // SAFETY: plain state query.
+    let shift = unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) } < 0;
+    let (w, l) = pack(delta, shift, uid);
+    // SAFETY: posting to a window handle is safe even if it is gone.
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_APP_WHEEL, w, l);
+    }
+}
+
+/// Post a wheel-equivalent delta from the touchpad path for icon `uid`.
+pub fn post_touchpad(uid: u32, delta: i32) {
+    let hwnd = STATE.with(|s| s.borrow().hwnd);
+    post(hwnd, uid, delta);
+}
+
+/// Time since the hook last delivered a wheel event over an icon.
+pub fn since_hook_wheel() -> Option<Duration> {
+    LAST_HOOK_WHEEL.with(|t| t.get().map(|i| i.elapsed()))
+}
+
+/// The uid of the icon whose cached rectangle contains `pt`.
+pub fn icon_at(pt: POINT) -> Option<u32> {
+    hit(pt).map(|(_, uid)| uid)
 }
 
 fn hit(pt: POINT) -> Option<(HWND, u32)> {
@@ -64,13 +94,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
         if let Some((hwnd, uid)) = hit(info.pt) {
             let delta = (info.mouseData >> 16) as i16 as i32;
-            // SAFETY: plain state query.
-            let shift = unsafe { GetAsyncKeyState(i32::from(VK_SHIFT.0)) } < 0;
-            let (w, l) = pack(delta, shift, uid);
-            // SAFETY: posting to a window handle is safe even if it is gone.
-            unsafe {
-                let _ = PostMessageW(Some(hwnd), WM_APP_WHEEL, w, l);
-            }
+            LAST_HOOK_WHEEL.with(|t| t.set(Some(Instant::now())));
+            post(hwnd, uid, delta);
             return LRESULT(1);
         }
     }

@@ -1359,6 +1359,7 @@ fn hit_id(hit: Hit) -> i32 {
 static UIA: uia::Source = uia::Source {
     elements: uia_elements,
     act: uia_act,
+    scroll: None,
 };
 
 fn uia_elements() -> Option<Vec<Element>> {

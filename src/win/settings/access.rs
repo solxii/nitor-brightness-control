@@ -3,7 +3,7 @@
 //! and voice control see. A child module of `settings`, so it builds on that file's pieces.
 
 use super::*;
-use crate::win::uia::{self, Element, Op, Role};
+use crate::win::uia::{self, Element, Op, Role, Scroll, Scroller};
 
 /// Where the keyboard focus can be.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,10 +31,24 @@ pub(super) struct KeyOut {
 pub(super) static UIA: uia::Source = uia::Source {
     elements: uia_elements,
     act: uia_act,
+    scroll: Some(Scroller {
+        view: uia_view,
+        by: uia_scroll,
+    }),
 };
 
 fn uia_elements() -> Option<Vec<Element>> {
     with_state(|st| st.elements())
+}
+
+fn uia_view() -> Option<(f64, f64)> {
+    with_state(|st| st.scroll_view()).flatten()
+}
+
+fn uia_scroll(by: Scroll) {
+    if let Some((hwnd, true)) = with_state(|st| (st.hwnd, st.scroll_cmd(by))) {
+        invalidate(hwnd);
+    }
 }
 
 fn uia_act(id: i32, op: Op) {
@@ -284,16 +298,16 @@ impl State {
 
     /// Arrows, Page Up/Down, Home/End without a slider: scroll the page.
     fn scroll_key(&mut self, vk: u16) -> bool {
-        let code = match vk {
-            v if v == VK_UP.0 => SB_LINEUP,
-            v if v == VK_DOWN.0 => SB_LINEDOWN,
-            v if v == VK_PRIOR.0 => SB_PAGEUP,
-            v if v == VK_NEXT.0 => SB_PAGEDOWN,
-            v if v == VK_HOME.0 => SB_TOP,
-            v if v == VK_END.0 => SB_BOTTOM,
+        let by = match vk {
+            v if v == VK_UP.0 => Scroll::Line(-1),
+            v if v == VK_DOWN.0 => Scroll::Line(1),
+            v if v == VK_PRIOR.0 => Scroll::Page(-1),
+            v if v == VK_NEXT.0 => Scroll::Page(1),
+            v if v == VK_HOME.0 => Scroll::Percent(0.0),
+            v if v == VK_END.0 => Scroll::Percent(100.0),
             _ => return false,
         };
-        self.on_vscroll(code);
+        self.scroll_cmd(by);
         true
     }
 

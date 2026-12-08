@@ -47,10 +47,8 @@ use windows::Win32::Graphics::Gdi::{
     SetTextColor, ValidateRect,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{MARGINS, SetScrollInfo, SetWindowTheme};
-use windows::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, GetDpiForMonitor, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI,
-};
+use windows::Win32::UI::Controls::{MARGINS, SetWindowTheme};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT,
     TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
@@ -59,18 +57,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, EN_KILLFOCUS, EN_SETFOCUS, ES_AUTOHSCROLL,
-    GetClientRect, GetCursorPos, GetParent, GetScrollInfo, GetWindowTextW, IDC_ARROW, IsIconic,
-    LWA_ALPHA, LoadCursorW, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN,
-    SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLBAR_COMMAND, SCROLLINFO,
-    SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIF_TRACKPOS, SM_CXVSCROLL,
-    SPI_SETHIGHCONTRAST, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+    GetClientRect, GetCursorPos, GetParent, GetWindowTextW, IDC_ARROW, IsIconic, LWA_ALPHA,
+    LoadCursorW, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
     SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowPos,
     SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CAPTURECHANGED, WM_CHAR,
     WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
     WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS, WM_SETFONT, WM_SETTINGCHANGE,
-    WM_SIZE, WM_SYSCOLORCHANGE, WM_VSCROLL, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
-    WS_EX_LAYERED, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_VSCROLL,
+    WM_SIZE, WM_SYSCOLORCHANGE, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
+    WS_EX_LAYERED, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, w};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -80,6 +75,7 @@ mod access;
 mod automation;
 #[cfg(feature = "plus")]
 mod mappick;
+mod scrollbar;
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -756,6 +752,7 @@ struct State {
     dpi: u32,
     /// Scroll offset in device pixels.
     scroll: f32,
+    bar: scrollbar::BarState,
     hover: Option<Ctl>,
     drag: Option<Drag>,
     tracking_leave: bool,
@@ -780,8 +777,7 @@ thread_local! {
     static EDIT_STYLE: Cell<Option<(COLORREF, COLORREF, HBRUSH)>> = const { Cell::new(None) };
 }
 
-/// Theme a native control like the app (dark scrollbars/caret in dark mode): the EDITs and
-/// the Settings window's own scrollbar.
+/// Theme a native control like the app (dark caret and selection in dark mode).
 fn theme_edit(edit: HWND, light: bool) {
     let class = if light {
         w!("Explorer")
@@ -1089,25 +1085,6 @@ impl State {
         let layout = self.layout();
         self.scroll = self.scroll.clamp(0.0, self.max_scroll(&layout));
         self.sync_edits(&layout);
-        self.sync_scrollbar(&layout);
-    }
-
-    /// Mirror the scroll range and position on the window's native scrollbar. It is always
-    /// shown (disabled when everything fits), so the client width never changes.
-    fn sync_scrollbar(&self, layout: &Layout) {
-        let si = SCROLLINFO {
-            cbSize: size_of::<SCROLLINFO>() as u32,
-            fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
-            nMin: 0,
-            nMax: (layout.height.ceil() as i32 - 1).max(0),
-            nPage: self.client_height().max(0.0) as u32,
-            nPos: self.scroll.round() as i32,
-            nTrackPos: 0,
-        };
-        // SAFETY: our own window; `si` is valid for the call.
-        unsafe {
-            SetScrollInfo(self.hwnd, SB_VERT, &si, true);
-        }
     }
 
     fn set_dpi(&mut self, dpi: u32) {
@@ -1115,8 +1092,13 @@ impl State {
         self.dpi = dpi;
     }
 
+    /// Colors or accessibility settings may have changed: redo what depends on them.
     fn on_theme_change(&mut self) {
-        self.theme = Theme::read();
+        let theme = Theme::read();
+        if theme == self.theme {
+            return;
+        }
+        self.theme = theme;
         self.pal = pal(&self.theme, self.mica);
         set_dark(self.hwnd, !self.theme.apps_light);
         theme_edit(self.hwnd, self.theme.apps_light);
@@ -1154,7 +1136,7 @@ impl State {
         self.scroll = to;
         if moved {
             self.sync_edits(&layout);
-            self.sync_scrollbar(&layout);
+            self.bar_wake();
         }
         moved
     }
@@ -1163,39 +1145,16 @@ impl State {
         self.scroll_to(self.scroll - delta as f32 / 120.0 * NOTCH * self.scale())
     }
 
-    /// `WM_VSCROLL` from the window's scrollbar: arrows, track clicks, thumb drag.
-    fn on_vscroll(&mut self, code: SCROLLBAR_COMMAND) -> bool {
-        let line = NOTCH * self.scale();
-        let page = (self.client_height() - line).max(line);
-        let to = match code {
-            SB_LINEUP => self.scroll - line,
-            SB_LINEDOWN => self.scroll + line,
-            SB_PAGEUP => self.scroll - page,
-            SB_PAGEDOWN => self.scroll + page,
-            SB_TOP => 0.0,
-            SB_BOTTOM => f32::MAX,
-            SB_THUMBTRACK | SB_THUMBPOSITION => {
-                let mut si = SCROLLINFO {
-                    cbSize: size_of::<SCROLLINFO>() as u32,
-                    fMask: SIF_TRACKPOS,
-                    ..Default::default()
-                };
-                // SAFETY: our own window; `si` is valid for the call.
-                if unsafe { GetScrollInfo(self.hwnd, SB_VERT, &mut si) }.is_err() {
-                    return false;
-                }
-                si.nTrackPos as f32
-            }
-            _ => return false,
-        };
-        self.scroll_to(to)
-    }
-
     // --- input ------------------------------------------------------------
 
     fn mouse_move(&mut self, x: f32, y: f32) -> Option<Action> {
         let layout = self.layout();
-        self.hover = self.hit(&layout, x, y);
+        self.bar_move(&layout, x, y);
+        self.hover = if self.bar.grab.is_some() {
+            None
+        } else {
+            self.hit(&layout, x, y)
+        };
         self.drag_to(&layout, x)
     }
 
@@ -1260,6 +1219,9 @@ impl State {
 
     fn mouse_down(&mut self, x: f32, y: f32) -> Option<Action> {
         let layout = self.layout();
+        if self.bar_down(&layout, x, y) {
+            return None;
+        }
         let ctl = self.hit(&layout, x, y)?;
         let action = self.press(&layout, ctl, x);
         self.focus_click(ctl);
@@ -1951,6 +1913,7 @@ impl State {
         self.draw_focus(&cv, &layout);
         // SAFETY: as above.
         unsafe { cv.rt.SetTransform(&Matrix3x2::identity()) };
+        self.draw_bar(&cv, &layout);
 
         // SAFETY: closes the BeginDraw above.
         let end = unsafe { cv.rt.EndDraw(None, None) };
@@ -2134,8 +2097,7 @@ fn set_dark(hwnd: HWND, dark: bool) {
 /// Create the window on the monitor under the cursor, centered, and its state.
 fn create(snap: Snapshot) -> Option<HWND> {
     ON_ACTION.get()?;
-    let style =
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN | WS_VSCROLL;
+    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
     // SAFETY: plain Win32/COM creation; every pointer passed outlives its call.
     unsafe {
         let mut cursor = POINT::default();
@@ -2162,9 +2124,7 @@ fn create(snap: Snapshot) -> Option<HWND> {
                 bottom: ch,
             };
             let _ = AdjustWindowRectExForDpi(&mut rc, style, false, WINDOW_EX_STYLE(0), dpi);
-            // AdjustWindowRectEx leaves out the scrollbar, which is always shown.
-            let bar = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
-            (rc.right - rc.left + bar, rc.bottom - rc.top)
+            (rc.right - rc.left, rc.bottom - rc.top)
         };
         let (mut w, mut h) = outer(ch);
         let avail = work.bottom - work.top;
@@ -2251,6 +2211,7 @@ fn create(snap: Snapshot) -> Option<HWND> {
                 pal,
                 dpi,
                 scroll: 0.0,
+                bar: scrollbar::BarState::default(),
                 hover: None,
                 drag: None,
                 tracking_leave: false,
@@ -2291,14 +2252,6 @@ fn point(lparam: LPARAM) -> (f32, f32) {
         f32::from(lparam.0 as u16 as i16),
         f32::from((lparam.0 >> 16) as u16 as i16),
     )
-}
-
-/// Whether a `WM_SETTINGCHANGE` lparam is the "ImmersiveColorSet" string.
-fn is_color_change(lparam: LPARAM) -> bool {
-    // SAFETY: for WM_SETTINGCHANGE a non-zero lparam is a NUL-terminated wide string.
-    lparam.0 != 0
-        && unsafe { PCWSTR(lparam.0 as *const u16).to_string() }
-            .is_ok_and(|s| s == "ImmersiveColorSet")
 }
 
 /// Ask for one `WM_MOUSELEAVE` while the cursor is over the window.
@@ -2367,6 +2320,7 @@ unsafe extern "system" fn wnd_proc(
             with_state(|st| {
                 st.hover = None;
                 st.tracking_leave = false;
+                st.bar_leave();
             });
             invalidate(hwnd);
         }
@@ -2377,9 +2331,15 @@ unsafe extern "system" fn wnd_proc(
                 let _ = SetFocus(Some(hwnd));
             }
             let (x, y) = point(lparam);
-            let (action, dragging) =
-                with_state(|st| (st.mouse_down(x, y), st.drag.is_some())).unwrap_or_default();
-            if dragging {
+            let (action, dragging, grabbing) = with_state(|st| {
+                (
+                    st.mouse_down(x, y),
+                    st.drag.is_some(),
+                    st.bar.grab.is_some(),
+                )
+            })
+            .unwrap_or_default();
+            if dragging || grabbing {
                 // SAFETY: our own window.
                 unsafe { SetCapture(hwnd) };
             }
@@ -2387,7 +2347,11 @@ unsafe extern "system" fn wnd_proc(
             invalidate(hwnd);
         }
         WM_LBUTTONUP => {
-            with_state(|st| st.drag = None);
+            let (x, _) = point(lparam);
+            with_state(|st| {
+                st.drag = None;
+                st.bar_release(Some(x));
+            });
             // SAFETY: releases a capture we may hold.
             unsafe {
                 let _ = ReleaseCapture();
@@ -2395,7 +2359,10 @@ unsafe extern "system" fn wnd_proc(
             invalidate(hwnd);
         }
         WM_CAPTURECHANGED => {
-            with_state(|st| st.drag = None);
+            with_state(|st| {
+                st.drag = None;
+                st.bar_release(None);
+            });
         }
         WM_MOUSEWHEEL => {
             let delta = i32::from((wparam.0 >> 16) as u16 as i16);
@@ -2403,9 +2370,8 @@ unsafe extern "system" fn wnd_proc(
                 invalidate(hwnd);
             }
         }
-        WM_VSCROLL => {
-            let code = SCROLLBAR_COMMAND((wparam.0 & 0xFFFF) as i32);
-            if with_state(|st| st.on_vscroll(code)) == Some(true) {
+        WM_TIMER if wparam.0 == scrollbar::TIMER => {
+            if with_state(State::bar_tick) == Some(true) {
                 invalidate(hwnd);
             }
         }
@@ -2472,11 +2438,7 @@ unsafe extern "system" fn wnd_proc(
             // SAFETY: default processing with the arguments we were given.
             return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
         }
-        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE
-            if msg == WM_SYSCOLORCHANGE
-                || is_color_change(lparam)
-                || wparam.0 == SPI_SETHIGHCONTRAST.0 as usize =>
-        {
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
             with_state(State::on_theme_change);
             invalidate(hwnd);
         }

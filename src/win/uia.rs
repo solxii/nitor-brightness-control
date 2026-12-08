@@ -103,6 +103,25 @@ pub enum Op {
 pub struct Source {
     pub elements: fn() -> Option<Vec<Element>>,
     pub act: fn(i32, Op),
+    /// Set when the window scrolls (it then offers the Scroll pattern).
+    pub scroll: Option<Scroller>,
+}
+
+/// A scroll request: a position in percent, or a number of lines or pages (negative: up).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Scroll {
+    Percent(f64),
+    Line(i32),
+    Page(i32),
+}
+
+/// A scrolling window's side: where the view is, and how to move it. Both run on the UI
+/// thread like [`Source`]'s.
+pub struct Scroller {
+    /// Scroll position and visible share of the content, both in percent; `None` when the
+    /// window is gone or the content fits.
+    pub view: fn() -> Option<(f64, f64)>,
+    pub by: fn(Scroll),
 }
 
 /// A stable element ID from a control's description (FNV-1a, kept positive and non-zero).
@@ -293,6 +312,7 @@ fn screen_rect(hwnd: HWND, r: RECT) -> UiaRect {
     IRawElementProviderSimple,
     IRawElementProviderFragment,
     IRawElementProviderFragmentRoot,
+    IScrollProvider,
     Agile = false
 )]
 struct Root {
@@ -312,7 +332,10 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
         Ok(OPTIONS)
     }
 
-    fn GetPatternProvider(&self, _pattern: UIA_PATTERN_ID) -> Result<IUnknown> {
+    fn GetPatternProvider(&self, pattern: UIA_PATTERN_ID) -> Result<IUnknown> {
+        if pattern == UIA_ScrollPatternId && self.src.scroll.is_some() {
+            return Ok(self.to_interface::<IScrollProvider>().into());
+        }
         none()
     }
 
@@ -383,6 +406,71 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
         let els = (self.src.elements)().ok_or_else(not_available)?;
         self.child(els.iter().find(|e| e.focused))
+    }
+}
+
+impl Root {
+    fn scroller(&self) -> Result<&'static Scroller> {
+        self.src.scroll.as_ref().ok_or_else(not_available)
+    }
+
+    /// Scroll position and view size, or the "not scrollable" marker for both.
+    fn view(&self) -> Result<(f64, f64)> {
+        Ok((self.scroller()?.view)().unwrap_or((UIA_ScrollPatternNoScroll, 100.0)))
+    }
+}
+
+impl IScrollProvider_Impl for Root_Impl {
+    fn Scroll(&self, horizontal: ScrollAmount, vertical: ScrollAmount) -> Result<()> {
+        if horizontal != ScrollAmount_NoAmount {
+            return Err(invalid_operation());
+        }
+        let by = match vertical {
+            ScrollAmount_SmallDecrement => Scroll::Line(-1),
+            ScrollAmount_SmallIncrement => Scroll::Line(1),
+            ScrollAmount_LargeDecrement => Scroll::Page(-1),
+            ScrollAmount_LargeIncrement => Scroll::Page(1),
+            _ => return Ok(()),
+        };
+        (self.scroller()?.by)(by);
+        Ok(())
+    }
+
+    fn SetScrollPercent(&self, horizontal: f64, vertical: f64) -> Result<()> {
+        if horizontal != UIA_ScrollPatternNoScroll {
+            return Err(invalid_operation());
+        }
+        if vertical != UIA_ScrollPatternNoScroll {
+            if !(0.0..=100.0).contains(&vertical) {
+                return Err(Error::from_hresult(HRESULT(0x8007_0057_u32 as i32)));
+            }
+            (self.scroller()?.by)(Scroll::Percent(vertical));
+        }
+        Ok(())
+    }
+
+    fn HorizontalScrollPercent(&self) -> Result<f64> {
+        Ok(UIA_ScrollPatternNoScroll)
+    }
+
+    fn VerticalScrollPercent(&self) -> Result<f64> {
+        Ok(self.view()?.0)
+    }
+
+    fn HorizontalViewSize(&self) -> Result<f64> {
+        Ok(100.0)
+    }
+
+    fn VerticalViewSize(&self) -> Result<f64> {
+        Ok(self.view()?.1)
+    }
+
+    fn HorizontallyScrollable(&self) -> Result<BOOL> {
+        Ok(false.into())
+    }
+
+    fn VerticallyScrollable(&self) -> Result<BOOL> {
+        Ok((self.scroller()?.view)().is_some().into())
     }
 }
 

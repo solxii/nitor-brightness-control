@@ -1,6 +1,6 @@
 [package]
 name = "nitor"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 rust-version = "1.85"
 description = "Portable per-monitor DDC/CI brightness tray for Windows"
@@ -29,6 +29,7 @@ features = [
     "Devices_Sensors",
     "Foundation",
     "Win32_Devices_Display",
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Direct2D",
@@ -60,6 +61,7 @@ features = [
     "Win32_UI_ColorSystem",
     "Win32_UI_Controls",
     "Win32_UI_HiDpi",
+    "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",

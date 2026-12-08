@@ -33,6 +33,8 @@ pub struct Theme {
     pub is_win11: bool,
     /// The system colors while high contrast is on: then they replace the SOLXII palette.
     pub contrast: Option<Contrast>,
+    /// "Always show scrollbars" (`DynamicScrollbars` = 0, Accessibility > Visual effects).
+    pub always_scrollbars: bool,
 }
 
 /// High contrast system colors.
@@ -175,6 +177,11 @@ impl Theme {
             accent: read_accent(),
             is_win11,
             contrast,
+            always_scrollbars: read_dword(
+                HKEY_CURRENT_USER,
+                w!(r"Control Panel\Accessibility"),
+                w!("DynamicScrollbars"),
+            ) == Some(0),
         }
     }
 
