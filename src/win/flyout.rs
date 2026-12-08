@@ -12,15 +12,15 @@
 //! because the app's handler calls back into `update`/`hide`.
 
 use super::icon::{color_f, has_family};
-use super::theme::Theme;
+use super::theme::{Theme, text_scale};
 use super::uia::{self, Element, Op, Role};
 use super::util;
 #[cfg(feature = "plus")]
 use crate::auto::color::{MAX_K, UI_STEP_K, kelvin_step, step_kelvin, tint, ui_steps};
-use crate::color::{PALETTE, Rgb, text_on};
+use crate::color::{GRAPHIC_CONTRAST, PALETTE, Rgb, boundary_on, ensure_contrast, text_on};
 #[cfg(feature = "plus")]
 use crate::i18n::PlusKey;
-use crate::i18n::{Key, Lang, tr, tr_with};
+use crate::i18n::{Key, Lang, color_name, tr};
 use crate::link::link_master;
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
@@ -50,12 +50,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, HWND_TOPMOST, IDC_ARROW,
     LoadCursorW, RegisterClassExW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SetForegroundWindow, SetWindowPos, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE,
+    SetForegroundWindow, SetWindowPos, SetWindowTextW, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE,
     WM_CAPTURECHANGED, WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETTINGCHANGE, WNDCLASSEXW,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::{HRESULT, HSTRING, PCWSTR, w};
+use windows::core::{HRESULT, HSTRING, PCWSTR};
 use windows_numerics::Vector2;
 
 // ---------------------------------------------------------------------------
@@ -174,6 +174,9 @@ pub fn show(
 
 /// New values/colors while open. Does not disturb a drag in progress.
 pub fn update(rows: Vec<FlyoutRow>, #[cfg(feature = "plus")] color: Option<ColorRow>) {
+    let before = uia::listening()
+        .then(|| with_state(|st| st.elements()))
+        .flatten();
     let changed = with_state(|st| {
         st.merge(
             rows,
@@ -183,6 +186,23 @@ pub fn update(rows: Vec<FlyoutRow>, #[cfg(feature = "plus")] color: Option<Color
     });
     if changed == Some(true) {
         refresh_window();
+        if let Some(before) = before {
+            raise_changes(&before);
+        }
+    }
+}
+
+/// Sliders whose value (or state) differs from `before`: tell screen readers, as the
+/// change did not come from them or from the keyboard.
+fn raise_changes(before: &[Element]) {
+    let Some((hwnd, after)) = with_state(|st| (st.hwnd, st.elements())) else {
+        return;
+    };
+    for el in after.iter().filter(|e| e.role == Role::Slider) {
+        let old = before.iter().find(|b| b.id == el.id);
+        if old.is_some_and(|b| b.range != el.range || b.value_text != el.value_text) {
+            uia::value_changed(hwnd, &UIA, el.id);
+        }
     }
 }
 
@@ -232,6 +252,8 @@ const TRACK_Y: f32 = 20.0;
 const SWITCH_W: f32 = 40.0;
 const SWITCH_H: f32 = 20.0;
 const BUTTON: f32 = 32.0;
+/// Width of the "Link all" label at 100% text size.
+const LINK_LABEL_W: f32 = 84.0;
 const SWATCH_R: f32 = 9.0;
 const SWATCH_STEP: f32 = 28.0;
 const WHEEL_STEP: i32 = 5;
@@ -430,6 +452,13 @@ pub(super) struct Colors {
     pub(super) footer: f32,
     pub(super) text: Rgb,
     thumb: Rgb,
+    /// The unfilled part of a slider track: 3:1 against the background.
+    track: Rgb,
+    /// Edge of a slider thumb, with its opacity.
+    edge: (Rgb, f32),
+    /// High contrast: the system's highlight color (fills) replaces monitor colors, and
+    /// text is never translucent.
+    highlight: Option<Rgb>,
 }
 
 pub(super) fn colors(theme: &Theme, acrylic: bool) -> Colors {
@@ -440,6 +469,9 @@ pub(super) fn colors(theme: &Theme, acrylic: bool) -> Colors {
             footer: 0.0,
             text: c.text,
             thumb: c.window,
+            track: c.text,
+            edge: (c.text, 1.0),
+            highlight: Some(c.highlight),
         };
     }
     let (bg, text, thumb, footer) = if theme.taskbar_light {
@@ -462,6 +494,9 @@ pub(super) fn colors(theme: &Theme, acrylic: bool) -> Colors {
         footer,
         text,
         thumb,
+        track: boundary_on(bg),
+        edge: (Rgb::BLACK, 0.25),
+        highlight: None,
     }
 }
 
@@ -504,7 +539,8 @@ struct State {
     icon_font: &'static str,
     /// Win11 backdrop + corners were accepted by DWM.
     acrylic: bool,
-    fonts: Option<(u32, Fonts)>,
+    /// The fonts and the DPI, text size and language they were made for.
+    fonts: Option<((u32, f32, Lang), Fonts)>,
     target: Option<Target>,
 
     rows: Vec<FlyoutRow>,
@@ -512,6 +548,8 @@ struct State {
     lang: Lang,
     theme: Theme,
     dpi: u32,
+    /// Windows' "Text size" factor (1.0 to 2.25), on top of the DPI.
+    text_scale: f32,
     place: Placement,
     /// Window rectangle last applied (x, y, w, h).
     applied: (i32, i32, i32, i32),
@@ -600,29 +638,42 @@ impl State {
         self.dpi as f32 / 96.0
     }
 
+    /// Text size and DPI together: what fonts and row heights scale by.
+    fn text_px(&self) -> f32 {
+        self.scale() * self.text_scale
+    }
+
     // --- geometry ---------------------------------------------------------
 
     fn layout(&self) -> Layout {
-        let s = self.scale();
-        let width = (WIDTH * s).round();
+        // `s`: DPI, for shapes; `v`: DPI and text size, for text and the rows that hold it.
+        // The window grows with the text too, but only half as fast.
+        let (s, t) = (self.scale(), self.text_scale);
+        let v = s * t;
+        let width = (WIDTH * s * (1.0 + (t - 1.0) / 2.0)).round();
         let slider_at = |top: f32| {
-            let cy = top + TRACK_Y * s;
-            let x0 = (PAD + GLYPH_W + 12.0 + THUMB_R) * s;
+            let cy = top + TRACK_Y * v;
+            let x0 = (PAD + GLYPH_W * t + 12.0 + THUMB_R) * s;
             SliderGeom {
-                glyph: Rect::new(PAD * s, cy - 12.0 * s, (PAD + GLYPH_W) * s, cy + 12.0 * s),
+                glyph: Rect::new(
+                    PAD * s,
+                    cy - 12.0 * v,
+                    (PAD + GLYPH_W * t) * s,
+                    cy + 12.0 * v,
+                ),
                 value: Rect::new(
-                    width - (PAD + VALUE_W) * s,
-                    cy - 12.0 * s,
+                    width - (PAD + VALUE_W * t) * s,
+                    cy - 12.0 * v,
                     width - PAD * s,
-                    cy + 12.0 * s,
+                    cy + 12.0 * v,
                 ),
                 x0,
-                x1: width - (PAD + VALUE_W + 12.0 + THUMB_R) * s,
+                x1: width - (PAD + VALUE_W * t + 12.0 + THUMB_R) * s,
                 cy,
                 grab: Rect::new(
                     x0 - (THUMB_R + 2.0) * s,
                     cy - 14.0 * s,
-                    width - (PAD + VALUE_W + 12.0 - 2.0) * s,
+                    width - (PAD + VALUE_W * t + 12.0 - 2.0) * s,
                     cy + 11.0 * s,
                 ),
                 scale: s,
@@ -630,33 +681,33 @@ impl State {
             }
         };
         let block = |top: f32, swatches: bool| {
-            let mid = top + CAPTION_H * s / 2.0;
+            let mid = top + CAPTION_H * v / 2.0;
             let mut b = Block {
                 dot: Rect::centered((PAD + DOT / 2.0) * s, mid, 24.0 * s, 24.0 * s),
                 name: Rect::new(
-                    (PAD + DOT + 8.0) * s,
+                    (PAD + DOT + 12.0) * s,
                     top,
                     width - PAD * s,
-                    top + CAPTION_H * s,
+                    top + CAPTION_H * v,
                 ),
                 ..Block::default()
             };
-            let mut slider_top = top + CAPTION_H * s;
+            let mut slider_top = top + CAPTION_H * v;
             if swatches {
-                let cy = slider_top + PICKER_H * s / 2.0;
+                let cy = slider_top + PICKER_H * v / 2.0;
                 b.swatches = (0..PALETTE.len())
                     .map(|k| {
                         let cx = (PAD + DOT / 2.0 + k as f32 * SWATCH_STEP) * s;
                         Rect::centered(cx, cy, 24.0 * s, 24.0 * s)
                     })
                     .collect();
-                slider_top += PICKER_H * s;
+                slider_top += PICKER_H * v;
             }
             b.slider = slider_at(slider_top);
-            (b, slider_top + SLIDER_H * s)
+            (b, slider_top + SLIDER_H * v)
         };
 
-        let mut y = (HEADER_TOP + HEADER_H) * s;
+        let mut y = HEADER_TOP * s + HEADER_H * v;
         let header = Rect::new(PAD * s, HEADER_TOP * s, width - PAD * s, y);
         let master = self.linked.then(|| {
             let (b, bottom) = block(y, false);
@@ -672,26 +723,26 @@ impl State {
             .collect();
         #[cfg(feature = "plus")]
         let color = self.color.map(|_| {
-            let caption = Rect::new(PAD * s, y, width - PAD * s, y + CAPTION_H * s);
+            let caption = Rect::new(PAD * s, y, width - PAD * s, y + CAPTION_H * v);
             let slider = SliderGeom {
                 max: ui_steps(self.color_min),
-                ..slider_at(y + CAPTION_H * s)
+                ..slider_at(y + CAPTION_H * v)
             };
-            y += (CAPTION_H + COLOR_H) * s;
+            y += (CAPTION_H + COLOR_H) * v;
             (caption, slider)
         });
-        let footer = Rect::new(0.0, y, width, y + FOOTER_H * s);
+        let footer = Rect::new(0.0, y, width, y + FOOTER_H * v);
         let cy = footer.cy();
         let button = |offset: f32| {
             Rect::centered(
-                (WIDTH - PAD - BUTTON / 2.0 - offset) * s,
+                width - (PAD + BUTTON * t / 2.0 + offset) * s,
                 cy,
-                BUTTON * s,
-                BUTTON * s,
+                BUTTON * v,
+                BUTTON * v,
             )
         };
         let settings = button(0.0);
-        let rescan = button(BUTTON + 4.0);
+        let rescan = button(BUTTON * t + 4.0);
         Layout {
             width,
             height: footer.b.ceil(),
@@ -704,9 +755,9 @@ impl State {
             footer,
             link: Rect::new(
                 PAD * s,
-                cy - 16.0 * s,
-                (PAD + SWITCH_W + 8.0 + 84.0) * s,
-                cy + 16.0 * s,
+                cy - 16.0 * v,
+                (PAD + SWITCH_W + 8.0 + LINK_LABEL_W * t) * s,
+                cy + 16.0 * v,
             ),
             switch: Rect::new(
                 PAD * s,
@@ -717,10 +768,10 @@ impl State {
             rescan,
             settings,
             hint: Rect::new(
-                (PAD + SWITCH_W + 8.0 + 92.0) * s,
-                cy - 12.0 * s,
+                (PAD + SWITCH_W + 8.0 + (LINK_LABEL_W + 8.0) * t) * s,
+                cy - 12.0 * v,
                 rescan.l - 8.0 * s,
-                cy + 12.0 * s,
+                cy + 12.0 * v,
             ),
         }
     }
@@ -793,6 +844,12 @@ impl State {
             (dx, info.rcWork, info.rcWork)
         };
         self.dpi = dpi;
+        self.text_scale = text_scale();
+        // The window's name for screen readers and the task switcher.
+        // SAFETY: our own window; the string is NUL-terminated by `HSTRING`.
+        unsafe {
+            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(tr(lang, Key::Brightness)));
+        }
         self.place = Placement {
             work,
             right: anchor.x > (center.left + center.right) / 2,
@@ -1171,26 +1228,37 @@ impl State {
                 let g = layout.slider(id)?;
                 let name = match id {
                     Slider::Master => tr(lang, Key::LinkAll).to_string(),
-                    Slider::Row(i) => row(i)?.name.clone(),
+                    Slider::Row(i) => {
+                        format!("{}, {}", tr(lang, Key::Brightness), row(i)?.name)
+                    }
                     #[cfg(feature = "plus")]
                     Slider::Color => tr(lang, Key::Plus(PlusKey::FlyoutColor)).to_string(),
                 };
-                let mut el = Element::new(hit_id(hit), Role::Slider, name, rect(g.grab));
-                el.range = percent(self.value_of(id).unwrap_or(0));
+                let mut el = Element::new(hit_id(hit), Role::Slider, name, rect(g.grab))
+                    .with_range(percent(self.value_of(id).unwrap_or(0)), "%");
                 #[cfg(feature = "plus")]
                 if id == Slider::Color {
-                    el.range = uia::Range {
+                    let range = uia::Range {
                         value: f64::from(step_kelvin(self.color.unwrap_or(0), self.color_min)),
                         min: f64::from(self.color_min),
                         max: f64::from(step_kelvin(ui_steps(self.color_min), self.color_min)),
                         step: f64::from(UI_STEP_K),
                     };
+                    el = el.with_range(range, "K");
                 }
                 el.enabled = self.value_of(id).is_some()
                     && match id {
                         Slider::Row(i) => row(i)?.enabled,
                         _ => true,
                     };
+                if let Slider::Row(i) = id {
+                    if !row(i)?.enabled {
+                        // The visible state, also as what the slider's value says.
+                        let state = tr(lang, Key::FlyoutNotResponding).to_string();
+                        el.help = Some(state.clone());
+                        el.value_text = Some(state);
+                    }
+                }
                 el
             }
             Hit::Handle(i, which) => {
@@ -1210,22 +1278,26 @@ impl State {
                 );
                 let g = &layout.monitors.get(i)?.slider;
                 let name = format!("{}, {end}", r.name);
-                let mut el = Element::new(hit_id(hit), Role::Slider, name, rect(g.handle_rect(v)));
-                el.range = percent(v);
+                let mut el = Element::new(hit_id(hit), Role::Slider, name, rect(g.handle_rect(v)))
+                    .with_range(percent(v), "%");
                 el.enabled = r.enabled;
                 el
             }
             Hit::Dot(i) => {
                 let name = format!("{}, {}", tr(lang, Key::A11yColor), row(i)?.name);
-                Element::new(
+                let mut el = Element::new(
                     hit_id(hit),
                     Role::Button,
                     name,
                     rect(layout.monitors.get(i)?.dot),
-                )
+                );
+                // Opens the palette; the current color is its description.
+                el.expanded = Some(self.picker == Some(i));
+                el.help = Some(color_name(lang, row(i)?.color));
+                el
             }
             Hit::Swatch(i, k) => {
-                let name = tr_with(lang, Key::A11ySwatch, &(k + 1).to_string());
+                let name = color_name(lang, *PALETTE.get(k)?);
                 let r = *layout.monitors.get(i)?.swatches.get(k)?;
                 let mut el = Element::new(hit_id(hit), Role::Radio, name, rect(r));
                 el.selected = row(i)?.color == PALETTE[k];
@@ -1370,10 +1442,10 @@ fn uia_act(id: i32, op: Op) {
     let Some((hwnd, action)) = with_state(|st| (st.hwnd, st.uia_op(id, op))) else {
         return;
     };
-    let changed = action.is_some();
     emit(action);
     refresh_window();
-    if changed {
+    // A button that opens the palette changes without an action.
+    if op != Op::Focus {
         uia::value_changed(hwnd, &UIA, id);
     }
 }
@@ -1400,6 +1472,7 @@ pub(super) fn rounded(r: Rect, radius: f32) -> D2D1_ROUNDED_RECT {
 
 /// Drawing helpers bound to one frame.
 struct Canvas<'a> {
+    dwrite: &'a IDWriteFactory,
     rt: &'a ID2D1HwndRenderTarget,
     brush: &'a ID2D1SolidColorBrush,
     fonts: &'a Fonts,
@@ -1410,11 +1483,43 @@ struct Canvas<'a> {
 }
 
 impl Canvas<'_> {
-    /// Select `color` at `alpha` and return the brush.
+    /// Select `color` at `alpha` and return the brush. High contrast draws no faint text
+    /// (translucent between "disabled" and opaque becomes opaque).
     fn pen(&self, color: Rgb, alpha: f32) -> &ID2D1SolidColorBrush {
+        let alpha = if self.colors.highlight.is_some() && alpha > 0.5 {
+            1.0
+        } else {
+            alpha
+        };
         // SAFETY: the brush belongs to this render target.
         unsafe { self.brush.SetColor(&color_f(color, alpha)) };
         self.brush
+    }
+
+    /// A monitor's color as a fill or dot: at least 3:1 against the background (the system
+    /// highlight color in high contrast).
+    fn tone(&self, color: Rgb) -> Rgb {
+        self.colors
+            .highlight
+            .unwrap_or_else(|| ensure_contrast(color, self.colors.bg.0, GRAPHIC_CONTRAST))
+    }
+
+    /// Width of `s` in `font`, unbounded.
+    fn measure(&self, s: &str, font: &IDWriteTextFormat) -> f32 {
+        let utf16: Vec<u16> = s.encode_utf16().collect();
+        let mut m = DWRITE_TEXT_METRICS::default();
+        // SAFETY: valid factory and format; `utf16` and `m` outlive the calls.
+        let ok = unsafe {
+            self.dwrite
+                .CreateTextLayout(&utf16, font, 4096.0, 4096.0)
+                .and_then(|layout| layout.GetMetrics(&mut m))
+                .is_ok()
+        };
+        if ok {
+            m.widthIncludingTrailingWhitespace
+        } else {
+            0.0
+        }
     }
 
     fn text(&self, s: &str, font: &IDWriteTextFormat, r: Rect, color: Rgb, alpha: f32) {
@@ -1466,16 +1571,25 @@ impl Canvas<'_> {
         };
     }
 
-    fn caption(&self, b: &Block, name: &str, color: Rgb, alpha: f32) {
+    /// Dot and name; `state` (an unresponsive monitor) sits at the right end, in full.
+    fn caption(&self, b: &Block, name: &str, color: Rgb, alpha: f32, state: Option<&str>) {
         let c = self.colors;
         self.circle(
             b.dot.l + (b.dot.r - b.dot.l) / 2.0,
             b.dot.cy(),
             DOT / 2.0 * self.s,
-            color,
+            self.tone(color),
             alpha,
         );
-        self.text(name, &self.fonts.caption, b.name, c.text, 0.75 * alpha);
+        let mut name_box = b.name;
+        if let Some(state) = state {
+            let room = (b.name.r - b.name.l) / 2.0;
+            let w = self.measure(state, &self.fonts.hint).min(room);
+            name_box.r = b.name.r - w - 8.0 * self.s;
+            let at = Rect::new(b.name.r - w, b.name.t, b.name.r, b.name.b);
+            self.text(state, &self.fonts.hint, at, c.text, 0.75);
+        }
+        self.text(name, &self.fonts.caption, name_box, c.text, 0.75 * alpha);
     }
 
     /// Sun glyph, track, fill, thumb, value, optional focus ring and calibration handles.
@@ -1496,14 +1610,15 @@ impl Canvas<'_> {
 
         let (left, right) = (g.x0 - THUMB_R * s, g.x1 + THUMB_R * s);
         let track = |r: f32| Rect::new(left, g.cy - TRACK_H * s / 2.0, r, g.cy + TRACK_H * s / 2.0);
-        self.pill(track(right), c.text, 0.45 * a);
+        self.pill(track(right), c.track, a);
+        let color = self.tone(color);
         let shown = value.filter(|_| enabled);
         let tx = g.x_of(shown.unwrap_or(0));
         if shown.is_some() {
             self.pill(track(tx), color, 1.0);
         }
         // Thumb: outer disc with a hairline edge, inner dot in the monitor's color.
-        self.circle(tx, g.cy, THUMB_R * s, Rgb::BLACK, 0.25 * a);
+        self.circle(tx, g.cy, THUMB_R * s, c.edge.0, c.edge.1 * a);
         self.circle(tx, g.cy, (THUMB_R - 0.5) * s, c.thumb, a);
         let dot = match (pressed, hot) {
             (true, _) => 5.0,
@@ -1534,7 +1649,7 @@ impl Canvas<'_> {
     /// A small warm sun: a disc with eight rays, centered in `r`.
     fn sun(&self, r: Rect) {
         let s = self.s;
-        let amber = Rgb::new(0xFF, 0xB1, 0x4A);
+        let amber = self.tone(Rgb::new(0xFF, 0xB1, 0x4A));
         let (cx, cy) = ((r.l + r.r) / 2.0, r.cy());
         self.circle(cx, cy, 4.0 * s, amber, 1.0);
         for k in 0..8 {
@@ -1595,7 +1710,7 @@ impl Canvas<'_> {
         // SAFETY: as above.
         unsafe {
             self.rt
-                .DrawRoundedRectangle(&rounded(track, radius), self.pen(c.text, 0.25), s, None)
+                .DrawRoundedRectangle(&rounded(track, radius), self.pen(c.track, 1.0), s, None)
         };
 
         let tx = g.x_of(step);
@@ -1657,10 +1772,12 @@ pub(super) fn make_target(
 
 impl State {
     fn ensure_fonts(&mut self) -> Option<()> {
-        if self.fonts.as_ref().is_some_and(|(dpi, _)| *dpi == self.dpi) {
+        let key = (self.dpi, self.text_scale, self.lang);
+        if self.fonts.as_ref().is_some_and(|(k, _)| *k == key) {
             return Some(());
         }
-        let s = self.scale();
+        let s = self.text_px();
+        let locale = HSTRING::from(self.lang.locale());
         let make = |family: &str, size: f32, weight, align| -> Option<IDWriteTextFormat> {
             // SAFETY: factory call with valid arguments; the text format is ours.
             unsafe {
@@ -1673,13 +1790,20 @@ impl State {
                         DWRITE_FONT_STYLE_NORMAL,
                         DWRITE_FONT_STRETCH_NORMAL,
                         size * s,
-                        w!("en-us"),
+                        &locale,
                     )
                     .ok()?;
                 f.SetTextAlignment(align).ok()?;
                 f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)
                     .ok()?;
                 f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).ok()?;
+                // Text that does not fit ends in an ellipsis instead of being cut off.
+                let trimming = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    ..Default::default()
+                };
+                let sign = self.dwrite.CreateEllipsisTrimmingSign(&f).ok()?;
+                f.SetTrimming(&trimming, &sign).ok()?;
                 Some(f)
             }
         };
@@ -1697,7 +1821,7 @@ impl State {
             value: make(t, 14.0, reg, trail)?,
             glyph: make(i, 16.0, reg, mid)?,
         };
-        self.fonts = Some((self.dpi, fonts));
+        self.fonts = Some((key, fonts));
         Some(())
     }
 
@@ -1732,6 +1856,7 @@ impl State {
             return;
         };
         let cv = Canvas {
+            dwrite: &self.dwrite,
             rt: &target.rt,
             brush: &target.brush,
             fonts,
@@ -1767,22 +1892,24 @@ impl State {
 
         if let Some(m) = &layout.master {
             let id = Slider::Master;
-            cv.caption(m, tr(self.lang, Key::LinkAll), accent, 1.0);
+            cv.caption(m, tr(self.lang, Key::LinkAll), accent, 1.0, None);
             let look = (hot(id), pressed(id), focused(id));
             cv.slider(&m.slider, Some(self.master), accent, true, look, None);
         }
         for (i, (b, row)) in layout.monitors.iter().zip(&self.rows).enumerate() {
             let id = Slider::Row(i);
             let a = if row.enabled { 1.0 } else { 0.5 };
-            cv.caption(b, &row.name, row.color, a);
-            for (swatch, color) in b.swatches.iter().zip(PALETTE) {
+            let state = (!row.enabled).then(|| tr(self.lang, Key::FlyoutNotResponding));
+            cv.caption(b, &row.name, row.color, a, state);
+            for (k, (swatch, color)) in b.swatches.iter().zip(PALETTE).enumerate() {
                 let cx = (swatch.l + swatch.r) / 2.0;
                 cv.circle(cx, swatch.cy(), SWATCH_R * s, color, 1.0);
-                if color == row.color {
+                // The keyboard focus ring marks the chosen one while it is on it.
+                if color == row.color && !ring_on(Hit::Swatch(i, k)) {
                     cv.ring(
                         cx,
                         swatch.cy(),
-                        (SWATCH_R + 3.0) * s,
+                        (SWATCH_R + 2.5) * s,
                         1.5 * s,
                         colors.text,
                         1.0,
@@ -1794,18 +1921,28 @@ impl State {
             cv.slider(&b.slider, row.value, row.color, row.enabled, look, range);
             // Keyboard focus on the dot, a swatch or a calibration handle.
             if ring_on(Hit::Dot(i)) {
-                cv.ring(b.dot.cx(), b.dot.cy(), 12.0 * s, 2.0 * s, accent, 1.0);
+                // 2 px clear of the dot, 2 px wide.
+                cv.ring(
+                    b.dot.cx(),
+                    b.dot.cy(),
+                    (DOT / 2.0 + 3.0) * s,
+                    2.0 * s,
+                    accent,
+                    1.0,
+                );
             }
             for (k, swatch) in b.swatches.iter().enumerate() {
                 if ring_on(Hit::Swatch(i, k)) {
-                    let r = (SWATCH_R + 6.0) * s;
+                    let r = (SWATCH_R + 3.0) * s;
                     cv.ring(swatch.cx(), swatch.cy(), r, 2.0 * s, accent, 1.0);
                 }
             }
             for (h, v) in [(Handle::Min, row.link_min), (Handle::Max, row.link_max)] {
                 if self.linked && ring_on(Hit::Handle(i, h)) {
+                    // The handle's bar is 6 x 10; the ring clears it by 2 px.
                     let r = b.slider.handle_rect(v);
-                    cv.ring(r.cx(), r.cy(), 9.0 * s, 2.0 * s, accent, 1.0);
+                    let around = Rect::centered(r.cx(), r.cy(), 12.0 * s, 16.0 * s);
+                    cv.outline(around, 6.0 * s, 2.0 * s, accent);
                 }
             }
         }
@@ -1869,7 +2006,9 @@ impl State {
             (layout.settings, Hit::Settings, "\u{E713}"),
         ] {
             if ring_on(hit) {
-                cv.outline(r, 4.0 * s, 2.0 * s, accent);
+                // 2 px clear of the button, 2 px wide (the stroke is centered on its path).
+                let around = Rect::new(r.l - 3.0 * s, r.t - 3.0 * s, r.r + 3.0 * s, r.b + 3.0 * s);
+                cv.outline(around, 7.0 * s, 2.0 * s, accent);
             }
             if self.hover == hit || ring_on(hit) {
                 // SAFETY: as above.
@@ -1897,8 +2036,15 @@ impl State {
             let edge = Rect::new(0.5, 0.5, layout.width - 0.5, layout.height - 0.5);
             // SAFETY: as above.
             unsafe {
-                cv.rt
-                    .DrawRectangle(&edge.d2d(), cv.pen(colors.text, 0.2), 1.0, None)
+                cv.rt.DrawRectangle(
+                    &edge.d2d(),
+                    cv.pen(
+                        colors.text,
+                        if colors.highlight.is_some() { 1.0 } else { 0.2 },
+                    ),
+                    1.0,
+                    None,
+                )
             };
         }
 
@@ -2011,6 +2157,7 @@ impl State {
                 lang: Lang::default(),
                 theme,
                 dpi: 96,
+                text_scale: text_scale(),
                 place: Placement::default(),
                 applied: (0, 0, 0, 0),
                 master: 0,
@@ -2129,6 +2276,14 @@ unsafe extern "system" fn wnd_proc(
                 refresh_window();
             }
         }
+        // "Text size" changed (among other settings): fonts and rows follow while open.
+        WM_SETTINGCHANGE => {
+            let scale = text_scale();
+            if with_state(|st| std::mem::replace(&mut st.text_scale, scale) != scale) == Some(true)
+            {
+                refresh_window();
+            }
+        }
         WM_MOUSEMOVE => {
             let (x, y) = point(lparam);
             let action = with_state(|st| {
@@ -2203,7 +2358,7 @@ unsafe extern "system" fn wnd_proc(
             if let Some(f) = after.filter(|_| !close_it) {
                 if before != after {
                     uia::focus_changed(hwnd, &UIA, hit_id(f));
-                } else if changed {
+                } else if changed || matches!(f, Hit::Dot(_)) {
                     uia::value_changed(hwnd, &UIA, hit_id(f));
                 }
             }

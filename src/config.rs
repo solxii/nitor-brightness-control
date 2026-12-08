@@ -17,11 +17,9 @@ pub struct General {
     pub tray_style: TrayStyle,
     /// Wheel step in percent; one of 1, 2, 5, 10 (other values are clamped to 1..=25).
     pub wheel_step: u8,
-    pub single_icon_mode: bool,
     pub refresh_on_open: bool,
     /// Flyout "Link all" toggle.
     pub linked: bool,
-    pub osd: bool,
     pub write_interval_ms: u32,
     pub rescan_delay_ms: u32,
     pub autostart: bool,
@@ -50,10 +48,8 @@ impl Default for General {
         General {
             tray_style: TrayStyle::Text,
             wheel_step: 5,
-            single_icon_mode: false,
             refresh_on_open: true,
             linked: false,
-            osd: false,
             write_interval_ms: 80,
             rescan_delay_ms: 2000,
             autostart: false,
@@ -202,9 +198,11 @@ pub struct Config {
     pub general: General,
     pub auto: Auto,
     pub monitors: BTreeMap<String, MonitorSettings>,
-    /// `(hotkey, action)` pairs in file order, unparsed.
+    /// `(hotkey, action)` pairs in file order, unparsed. Kept and written back; nothing acts
+    /// on them yet (planned).
     pub hotkeys: Vec<(String, String)>,
-    /// `(HH:MM, action)` pairs in file order, unparsed.
+    /// `(HH:MM, action)` pairs in file order, unparsed. Kept and written back; nothing acts
+    /// on them yet (planned).
     pub schedule: Vec<(String, String)>,
 }
 
@@ -309,10 +307,8 @@ impl Config {
         let mut o = String::from("[general]\n");
         o += &format!("tray_style = {style}          ; text | pill\n");
         o += &format!("wheel_step = {}\n", g.wheel_step);
-        o += &format!("single_icon_mode = {}\n", g.single_icon_mode);
         o += &format!("refresh_on_open = {}\n", g.refresh_on_open);
         o += &format!("linked = {}\n", g.linked);
-        o += &format!("osd = {}\n", g.osd);
         o += &format!("write_interval_ms = {}\n", g.write_interval_ms);
         o += &format!("rescan_delay_ms = {}\n", g.rescan_delay_ms);
         o += &format!("autostart = {}\n", g.autostart);
@@ -425,10 +421,8 @@ impl General {
             "wheel_step" => {
                 self.wheel_step = parse_num::<u8>(v).unwrap_or(d.wheel_step).clamp(1, 25)
             }
-            "single_icon_mode" => self.single_icon_mode = parse_bool(v, d.single_icon_mode),
             "refresh_on_open" => self.refresh_on_open = parse_bool(v, d.refresh_on_open),
             "linked" => self.linked = parse_bool(v, d.linked),
-            "osd" => self.osd = parse_bool(v, d.osd),
             "write_interval_ms" => {
                 self.write_interval_ms = parse_num::<u32>(v)
                     .unwrap_or(d.write_interval_ms)
@@ -631,7 +625,6 @@ mod tests {
         let mut c = Config::default();
         c.general.tray_style = TrayStyle::Pill;
         c.general.wheel_step = 10;
-        c.general.osd = true;
         c.general.internal_display = true;
         c.general.linked = true;
         c.general.refresh_on_open = false;
@@ -704,14 +697,15 @@ mod tests {
     #[test]
     fn parses_spec_example_with_comments() {
         let c = Config::parse(
-            "; top\n[general]\ntray_style = pill ; text | pill\nwheel_step = 99\nosd = yes\n\
+            "; top\n[general]\ntray_style = pill ; text | pill\nwheel_step = 99\nosd = yes\nsingle_icon_mode = true\n\
              write_interval_ms = 5\nautostart = maybe\nhint_shown = 1\nusage_minutes = x\nsupport_reminders = maybe\nsupport_next_minutes = 77\ndetection_in_progress = a, b#c ,\n\
              [monitor.DEL41D9-ABC123]\nalias = Dell\ncolor = #378ADD ; blue\nmin = 80\nmax = 20\nbadge = D\n\
              [hotkeys]\nCtrl+Alt+PgUp = all +10\n[schedule]\n07:00 = all b 40 ; morning\n",
         );
         assert_eq!(c.general.tray_style, TrayStyle::Pill);
         assert_eq!(c.general.wheel_step, 25);
-        assert!(c.general.osd);
+        // Legacy keys that did nothing are ignored, and not written back.
+        assert!(!c.to_ini().contains("osd") && !c.to_ini().contains("single_icon"));
         assert!(!c.general.autostart);
         assert!(c.general.hint_shown);
         assert_eq!(c.general.usage_minutes, 0);

@@ -52,6 +52,9 @@ pub enum PlusKey {
     AutoOverrideHour,
     /// `{}` is the number of minutes.
     AutoOverrideMinutes,
+    /// Announced when the tray menu pauses or resumes automation.
+    AutoPausedNotice,
+    AutoResumedNotice,
     LocCurrent,
     LocNotSet,
     LocSource,
@@ -72,6 +75,10 @@ pub enum PlusKey {
     MapHint,
     MapUse,
     MapCancel,
+    /// Accessible name of the map, and its value: `{}` are latitude and longitude.
+    MapLabel,
+    MapValue,
+    MapNoLocation,
 }
 
 /// All keys, for the translation check.
@@ -116,6 +123,8 @@ pub const ALL: &[PlusKey] = &[
     PlusKey::AutoOverrideTransition,
     PlusKey::AutoOverrideHour,
     PlusKey::AutoOverrideMinutes,
+    PlusKey::AutoPausedNotice,
+    PlusKey::AutoResumedNotice,
     PlusKey::LocCurrent,
     PlusKey::LocNotSet,
     PlusKey::LocSource,
@@ -136,6 +145,9 @@ pub const ALL: &[PlusKey] = &[
     PlusKey::MapHint,
     PlusKey::MapUse,
     PlusKey::MapCancel,
+    PlusKey::MapLabel,
+    PlusKey::MapValue,
+    PlusKey::MapNoLocation,
 ];
 
 pub fn tr(lang: Lang, key: PlusKey) -> &'static str {
@@ -181,7 +193,9 @@ pub fn tr(lang: Lang, key: PlusKey) -> &'static str {
                 "Sends only your approximate location (about 10 km) every few hours"
             }
             K::AutoWeatherOk => "Last update: {}, cloud cover {}%",
-            K::AutoWeatherFailed => "Weather update failed: {}",
+            K::AutoWeatherFailed => {
+                "Couldn't get the weather: {}. Check your connection; Nitor will try again later."
+            }
             K::AutoAdaptiveTitle => "Windows adaptive brightness",
             K::AutoAdaptiveNote => {
                 "Windows also adjusts the built-in display automatically; turn one off to avoid conflicts."
@@ -191,6 +205,8 @@ pub fn tr(lang: Lang, key: PlusKey) -> &'static str {
             K::AutoOverrideTransition => "Until next sunrise/sunset",
             K::AutoOverrideHour => "For 1 hour",
             K::AutoOverrideMinutes => "For {} min",
+            K::AutoPausedNotice => "Automation paused for 1 hour",
+            K::AutoResumedNotice => "Automation resumed",
             K::LocCurrent => "Current location",
             K::LocNotSet => "Not set",
             K::LocSource => "Location source",
@@ -206,13 +222,18 @@ pub fn tr(lang: Lang, key: PlusKey) -> &'static str {
             K::LocSearchNote => "Only the text you search is sent, to open-meteo.com.",
             K::LocSearching => "Searching…",
             K::LocNoResults => "No results",
-            K::LocSearchFailed => "Search failed — check your connection",
+            K::LocSearchFailed => "Couldn't search. Check your connection and try again.",
             K::LocMap => "Choose on a world map",
             K::LocMapBtn => "Pick on map",
             K::MapTitle => "Pick your location",
-            K::MapHint => "Click to mark · wheel to zoom · drag to move",
+            K::MapHint => {
+                "Click or use the arrow keys (Shift: finer) to mark · wheel or + / − to zoom · drag to move"
+            }
             K::MapUse => "Use this location",
             K::MapCancel => "Cancel",
+            K::MapLabel => "Map",
+            K::MapValue => "Latitude {}, longitude {}",
+            K::MapNoLocation => "No location selected",
         },
         Lang::It => match key {
             K::SecAutomation => "Automazione",
@@ -258,7 +279,9 @@ pub fn tr(lang: Lang, key: PlusKey) -> &'static str {
                 "Invia solo la posizione approssimativa (circa 10 km) ogni poche ore"
             }
             K::AutoWeatherOk => "Ultimo aggiornamento: {}, nuvolosità {}%",
-            K::AutoWeatherFailed => "Aggiornamento meteo non riuscito: {}",
+            K::AutoWeatherFailed => {
+                "Non è stato possibile ottenere il meteo: {}. Controlla la connessione: Nitor riproverà più tardi."
+            }
             K::AutoAdaptiveTitle => "Luminosità adattiva di Windows",
             K::AutoAdaptiveNote => {
                 "Windows regola automaticamente anche lo schermo integrato; disattiva uno dei due per evitare conflitti."
@@ -268,6 +291,8 @@ pub fn tr(lang: Lang, key: PlusKey) -> &'static str {
             K::AutoOverrideTransition => "Fino ad alba/tramonto",
             K::AutoOverrideHour => "Per 1 ora",
             K::AutoOverrideMinutes => "Per {} min",
+            K::AutoPausedNotice => "Automazione in pausa per 1 ora",
+            K::AutoResumedNotice => "Automazione ripresa",
             K::LocCurrent => "Posizione attuale",
             K::LocNotSet => "Non impostata",
             K::LocSource => "Origine della posizione",
@@ -283,13 +308,18 @@ pub fn tr(lang: Lang, key: PlusKey) -> &'static str {
             K::LocSearchNote => "Viene inviato solo il testo cercato, a open-meteo.com.",
             K::LocSearching => "Ricerca in corso…",
             K::LocNoResults => "Nessun risultato",
-            K::LocSearchFailed => "Ricerca non riuscita — controlla la connessione",
+            K::LocSearchFailed => "Ricerca non riuscita. Controlla la connessione e riprova.",
             K::LocMap => "Scegli su una mappa del mondo",
             K::LocMapBtn => "Scegli sulla mappa",
             K::MapTitle => "Scegli la tua posizione",
-            K::MapHint => "Clic per scegliere · rotellina: zoom · trascina: sposta",
+            K::MapHint => {
+                "Clic o frecce (Maiusc: più fine) per scegliere · rotellina o + / − per lo zoom · trascina per spostare"
+            }
             K::MapUse => "Usa questa posizione",
             K::MapCancel => "Annulla",
+            K::MapLabel => "Mappa",
+            K::MapValue => "Latitudine {}, longitudine {}",
+            K::MapNoLocation => "Nessuna posizione selezionata",
         },
     }
 }

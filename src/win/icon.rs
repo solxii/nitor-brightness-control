@@ -1,6 +1,6 @@
 //! Tray icon rendering with Direct2D + DirectWrite into an HICON (spec §5).
 
-use crate::color::{Rgb, ensure_contrast, mix, text_on};
+use crate::color::{GRAPHIC_CONTRAST, Rgb, TEXT_CONTRAST, ensure_contrast, mix, text_on};
 use crate::config::TrayStyle;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -33,6 +33,9 @@ pub struct IconSpec {
     pub color: Rgb,
     pub style: TrayStyle,
     pub taskbar_bg: Rgb,
+    /// High contrast: the system text color. Digits and badge are drawn in it on a
+    /// transparent background, whatever the monitor's color or the style.
+    pub contrast: Option<Rgb>,
     pub badge: Option<char>,
     pub dimmed: bool,
     /// Pixel size (square), from `tray_icon_size()`.
@@ -225,17 +228,28 @@ impl IconRenderer {
         let dimmed = spec.dimmed || spec.content == IconContent::Dash;
         let bg = spec.taskbar_bg;
 
-        // Colors: fill (pill or text), text, and badge.
+        // Colors: fill (pill or text), text, and badge. The pill's edge against the taskbar
+        // needs 3:1 (a graphic), digits 4.5:1 (small text), the sun glyph 3:1; a dimmed
+        // (inactive) pill is exempt.
         let base = if dimmed {
             mix(spec.color, bg, 0.55)
+        } else if spec.style == TrayStyle::Pill {
+            ensure_contrast(spec.color, bg, GRAPHIC_CONTRAST)
         } else {
             spec.color
         };
-        let pill = spec.style == TrayStyle::Pill && spec.content != IconContent::Sun;
-        let text_color = if pill {
-            text_on(base)
+        let pill = spec.contrast.is_none()
+            && spec.style == TrayStyle::Pill
+            && spec.content != IconContent::Sun;
+        let floor = if spec.content == IconContent::Sun {
+            GRAPHIC_CONTRAST
         } else {
-            ensure_contrast(base, bg, 3.0)
+            TEXT_CONTRAST
+        };
+        let text_color = match spec.contrast {
+            Some(system) => system,
+            None if pill => text_on(base),
+            None => ensure_contrast(base, bg, floor),
         };
 
         // SAFETY: all COM calls on objects we own; raw buffers sized from `size`.

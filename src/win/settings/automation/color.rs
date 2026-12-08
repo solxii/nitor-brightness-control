@@ -77,26 +77,15 @@ impl State {
         for (i, m) in self.snap.monitors.iter().enumerate() {
             if m.internal {
                 // A built-in panel has no hardware choice: software only.
-                let row = b.row(ROW_H);
-                let value = Rect::new(row.l + b.d(220.0), row.t, b.edge(row), row.b);
-                b.nodes.push(Node::Value(self.method_caption(i), value));
-                b.label(row, b.left(row), value.l, self.mon_name(i), None);
+                b.value_row(self.mon_name(i), self.method_caption(i));
                 continue;
             }
             let pref = self.method_pref(i);
-            let row = b.row(ROW_H);
-            let prefs = [ColorMethodPref::Gamma, ColorMethodPref::Ddc];
-            let widths =
-                prefs.map(|p| self.method_seg_label(p).chars().count() as f32 * CHAR_W + 24.0);
-            let g = b.slot(row, b.edge(row), widths.iter().sum(), SEG_H);
-            b.nodes.push(Node::Group(g));
-            let mut left = g.l;
-            for (p, w) in prefs.into_iter().zip(widths) {
-                let r = Rect::new(left, g.t, left + b.d(w), g.b);
-                b.ctl(ctl(ColorCtl::Method(i, p)), r);
-                left = r.r;
-            }
-            b.label(row, b.left(row), g.l, self.mon_name(i), None);
+            let items = [ColorMethodPref::Gamma, ColorMethodPref::Ddc]
+                .into_iter()
+                .map(|p| (ctl(ColorCtl::Method(i, p)), self.method_seg_label(p)))
+                .collect();
+            b.seg_row(self.mon_name(i), items, 0.0);
             self.note_row(b, self.method_caption(i));
             if pref == ColorMethodPref::Ddc {
                 self.note_row(b, self.pt(K::ColorHwNote));
@@ -179,19 +168,12 @@ impl State {
 
     /// Title, slider and value of a day/night temperature.
     fn kelvin_row(&self, b: &mut Builder, c: ColorCtl, title: PlusKey, kelvin: u32) {
-        let row = b.row(ROW_H);
-        let value = Rect::new(b.edge(row) - b.d(64.0), row.t, b.edge(row), row.b);
-        let slider = b.slot(row, value.l - b.d(8.0), 200.0, SLIDER_H);
-        b.nodes.push(Node::Value(format!("{kelvin} K"), value));
-        b.ctl(ctl(c), slider);
-        b.label(row, b.left(row), slider.l, self.pt(title), None);
+        b.slider_row(ctl(c), self.pt(title), format!("{kelvin} K"), "10000 K");
     }
 
     /// A right-aligned button without a title (the note above explains it).
     fn color_button_row(&self, b: &mut Builder, c: ColorCtl) {
-        let row = b.row(ROW_H);
-        let r = b.slot(row, b.edge(row), self.color_btn_width(c), BTN);
-        b.ctl(ctl(c), r);
+        b.bare_button_row(ctl(c), &self.color_btn_label(c));
     }
 
     fn color_btn_label(&self, c: ColorCtl) -> String {
@@ -200,10 +182,6 @@ impl State {
             ColorCtl::Restore(_) => PlusKey::ColorRestoreBtn,
             _ => PlusKey::ColorNightLightBtn,
         })
-    }
-
-    fn color_btn_width(&self, c: ColorCtl) -> f32 {
-        self.color_btn_label(c).chars().count() as f32 * (CHAR_W + 0.5) + 28.0
     }
 
     /// The temperature of slider `c`, and the warmest the user may pick now.
@@ -263,8 +241,8 @@ impl State {
     pub(super) fn draw_color(&self, cv: &Canvas, c: ColorCtl, r: Rect, hot: bool) {
         let a = &self.snap.config.auto;
         match c {
-            ColorCtl::Enabled => cv.switch(r, a.color_enabled, self.theme.app_accent()),
-            ColorCtl::Warm => cv.switch(r, a.experimental_warm, self.theme.app_accent()),
+            ColorCtl::Enabled => cv.switch(r, a.color_enabled, self.theme.app_accent(), true),
+            ColorCtl::Warm => cv.switch(r, a.experimental_warm, self.theme.app_accent(), true),
             ColorCtl::Day | ColorCtl::Night => {
                 let frac =
                     (self.kelvin_of(c).saturating_sub(UI_MIN_K)) as f32 / (MAX_K - UI_MIN_K) as f32;

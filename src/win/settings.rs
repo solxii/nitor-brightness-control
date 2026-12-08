@@ -17,10 +17,10 @@
 //! because the app's handler calls back into `update`.
 
 use super::icon::{color_f, has_family};
-use super::theme::Theme;
+use super::theme::{self, Theme};
 use super::uia;
 use super::util;
-use crate::color::{PALETTE, Rgb, text_on};
+use crate::color::{PALETTE, Rgb, ensure_contrast, mix, text_on, ui};
 use crate::config::{Config, MonitorSettings, TrayStyle};
 #[cfg(feature = "plus")]
 use crate::config::{LocationSource, OverrideMode};
@@ -29,6 +29,7 @@ use crate::i18n::PlusKey;
 use crate::i18n::{Key, Lang, tr, tr_with};
 use crate::update;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -64,8 +65,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
     WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS, WM_SETFONT, WM_SETTINGCHANGE,
-    WM_SIZE, WM_SYSCOLORCHANGE, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
-    WS_EX_LAYERED, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_LAYERED, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
 };
 use windows::core::{HRESULT, HSTRING, PCWSTR, w};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -274,8 +275,17 @@ pub fn open(snap: Snapshot) {
 
 /// New config/monitor data while open. Never emits an action.
 pub fn update(snap: Snapshot) {
-    if let Some((hwnd, true)) = with_state(|st| (st.hwnd, st.set_snapshot(snap))) {
+    let result = with_state(|st| {
+        let before = st.snap.update.clone();
+        let changed = st.set_snapshot(snap);
+        (st.hwnd, changed, st.update_result_text(&before))
+    });
+    if let Some((hwnd, true, said)) = result {
         invalidate(hwnd);
+        // The status line changed under the user's hands: say what it now says.
+        if let Some(text) = said {
+            uia::announce(hwnd, &access::UIA, &text);
+        }
     }
 }
 
@@ -295,6 +305,11 @@ const PAD: f32 = 16.0;
 const TOP: f32 = 8.0;
 const HEAD_H: f32 = 36.0;
 const ROW_H: f32 = 52.0;
+/// Vertical padding of a row, and the gap between a row's text and its controls.
+const VPAD: f32 = 10.0;
+const GAP: f32 = 12.0;
+/// Narrowest a row's text may get beside its controls before they move below it.
+const LABEL_MIN: f32 = 110.0;
 const MON_ROW_H: f32 = 64.0;
 const PALETTE_ROW_H: f32 = 48.0;
 const SECTION_GAP: f32 = 8.0;
@@ -462,10 +477,14 @@ enum Node {
     Heading(Key, Rect),
     Card(Rect),
     Separator(Rect),
+    /// A row's text: `rect` is the text block (title of height `th`, then the hint),
+    /// `band` the top and bottom of the whole row (to match controls to their labels).
     Label {
         title: String,
         sub: Option<String>,
         rect: Rect,
+        th: f32,
+        band: (f32, f32),
         dim: bool,
     },
     /// Background of a segmented choice.
@@ -517,9 +536,13 @@ impl Layout {
     }
 }
 
-/// Appends rows to a layout, top to bottom, in device pixels.
-struct Builder {
+/// Appends rows to a layout, top to bottom, in device pixels. Text is measured, so rows
+/// grow with the Windows text size and wrap long text instead of clipping it.
+struct Builder<'a> {
+    st: &'a State,
     s: f32,
+    /// Windows' text size (1.0 to 2.25): scales controls that hold text.
+    ts: f32,
     y: f32,
     nodes: Vec<Node>,
     /// Index in `nodes` where the open card's background goes, and the card's top.
@@ -527,10 +550,13 @@ struct Builder {
     first_row: bool,
 }
 
-impl Builder {
-    fn new(s: f32) -> Builder {
+impl<'a> Builder<'a> {
+    fn new(st: &'a State) -> Builder<'a> {
+        let s = st.scale();
         Builder {
+            st,
             s,
+            ts: st.ts,
             y: TOP * s,
             nodes: Vec::new(),
             card: (0, 0.0),
@@ -542,13 +568,23 @@ impl Builder {
         v * self.s
     }
 
+    /// Height of a control that holds text (button, segment, field).
+    fn tall(&self, v: f32) -> f32 {
+        v * self.s * self.ts
+    }
+
+    /// Width available to a row's content.
+    fn avail(&self) -> f32 {
+        self.d(WIDTH - 2.0 * MARGIN - 2.0 * PAD)
+    }
+
     fn heading(&mut self, key: Key) {
-        let r = Rect::new(
-            self.d(MARGIN),
-            self.y,
-            self.d(WIDTH - MARGIN),
-            self.y + self.d(HEAD_H),
-        );
+        let w = self.d(WIDTH - 2.0 * MARGIN);
+        let text = tr(self.st.lang(), key);
+        let h = self
+            .d(HEAD_H)
+            .max(self.st.text_h(Face::Semi, text, w) + self.d(12.0));
+        let r = Rect::new(self.d(MARGIN), self.y, self.d(WIDTH - MARGIN), self.y + h);
         self.nodes.push(Node::Heading(key, r));
         self.y = r.b;
     }
@@ -565,7 +601,7 @@ impl Builder {
         self.y += self.d(gap);
     }
 
-    /// The next row of the open card.
+    /// The next row of the open card, `h` pixels tall.
     fn row(&mut self, h: f32) -> Rect {
         let top = self.y;
         let (l, r) = (self.d(MARGIN), self.d(WIDTH - MARGIN));
@@ -574,7 +610,7 @@ impl Builder {
             self.nodes.push(Node::Separator(sep));
         }
         self.first_row = false;
-        self.y += self.d(h);
+        self.y += h;
         Rect::new(l, top, r, self.y)
     }
 
@@ -583,9 +619,12 @@ impl Builder {
         row.r - self.d(PAD)
     }
 
-    /// A `w`×`h` DIP box ending at `right`, centered vertically in `row`.
+    fn left(&self, row: Rect) -> f32 {
+        row.l + self.d(PAD)
+    }
+
+    /// A `w`×`h` pixel box ending at `right`, centered vertically in `row`.
     fn slot(&self, row: Rect, right: f32, w: f32, h: f32) -> Rect {
-        let (w, h) = (self.d(w), self.d(h));
         Rect::new(right - w, row.cy() - h / 2.0, right, row.cy() + h / 2.0)
     }
 
@@ -593,19 +632,72 @@ impl Builder {
         self.nodes.push(Node::Ctl(c, r));
     }
 
-    /// The row's text, from its left padding to `right` (minus a gap).
-    fn label(&mut self, row: Rect, left: f32, right: f32, title: String, sub: Option<String>) {
-        let rect = Rect::new(left, row.t, right - self.d(12.0), row.b);
+    /// Heights of a row's title and hint, wrapped to `w`.
+    fn text_heights(&self, title: &str, sub: Option<&str>, w: f32) -> (f32, f32) {
+        let th = self.st.text_h(Face::Body, title, w);
+        (th, sub.map_or(0.0, |t| self.st.text_h(Face::Caption, t, w)))
+    }
+
+    /// Put a row's text block with its top left at `(x, top)`.
+    fn put_label(&mut self, row: Rect, at: (f32, f32), w: f32, texts: (String, Option<String>)) {
+        let (title, sub) = texts;
+        let (th, sh) = self.text_heights(&title, sub.as_deref(), w);
         self.nodes.push(Node::Label {
             title,
             sub,
-            rect,
+            rect: Rect::new(at.0, at.1, at.0 + w, at.1 + th + sh),
+            th,
+            band: (row.t, row.b),
             dim: false,
         });
     }
 
-    fn left(&self, row: Rect) -> f32 {
-        row.l + self.d(PAD)
+    /// A row of text only (at least `ROW_H` tall).
+    fn text_row(&mut self, title: String) {
+        let w = self.avail();
+        let (th, _) = self.text_heights(&title, None, w);
+        let row = self.row(self.d(ROW_H).max(th + 2.0 * self.d(VPAD)));
+        self.put_label(row, (self.left(row), row.cy() - th / 2.0), w, (title, None));
+    }
+
+    /// A row with its title (and hint) at the left and a `cw`×`ch` cluster of controls at
+    /// the right; returns the cluster. The cluster may shrink to `cw_min`; when the text
+    /// would still get too narrow, the cluster moves below it.
+    fn side_row(&mut self, title: String, sub: Option<String>, size: (f32, f32, f32)) -> Rect {
+        let (cw, cw_min, ch) = size;
+        let (gap, vp) = (self.d(GAP), self.d(VPAD));
+        let avail = self.avail();
+        let need = self.d(LABEL_MIN).max(0.3 * avail);
+        let mut cw = cw.min(avail);
+        if avail - cw - gap < need && cw_min < cw {
+            cw = (avail - gap - need).max(cw_min);
+        }
+        let stacked = avail - cw - gap < need;
+        let lw = if stacked { avail } else { avail - cw - gap };
+        let (th, sh) = self.text_heights(&title, sub.as_deref(), lw);
+        let text_h = th + sh;
+        let h = if stacked {
+            vp * 2.0 + text_h + self.d(8.0) + ch
+        } else {
+            vp * 2.0 + text_h.max(ch)
+        };
+        let row = self.row(h.max(self.d(ROW_H)));
+        let right = self.edge(row);
+        let (top, cluster) = if stacked {
+            let c = Rect::new(right - cw, row.b - vp - ch, right, row.b - vp);
+            (row.t + vp, c)
+        } else {
+            (row.cy() - text_h / 2.0, self.slot(row, right, cw, ch))
+        };
+        self.put_label(row, (self.left(row), top), lw, (title, sub));
+        cluster
+    }
+
+    /// A row with a control cluster and no text.
+    #[cfg(feature = "plus")]
+    fn bare_row(&mut self, cw: f32, ch: f32) -> Rect {
+        let row = self.row(self.d(ROW_H).max(ch + 2.0 * self.d(VPAD)));
+        self.slot(row, self.edge(row), cw, ch)
     }
 
     fn toggle_row(&mut self, t: Toggle, title: String, sub: Option<String>) {
@@ -613,29 +705,107 @@ impl Builder {
     }
 
     fn switch_row(&mut self, ctl: Ctl, title: String, sub: Option<String>) {
-        let row = self.row(ROW_H);
-        let c = self.slot(row, self.edge(row), SWITCH_W, SWITCH_H);
+        let (w, h) = (self.d(SWITCH_W), self.d(SWITCH_H));
+        let c = self.side_row(title, sub, (w, w, h));
         self.ctl(ctl, c);
-        self.label(row, self.left(row), c.l, title, sub);
     }
 
-    fn choice_row(&mut self, choice: Choice, n: usize, seg_w: f32, title: String) {
-        let row = self.row(ROW_H);
-        let g = self.slot(row, self.edge(row), seg_w * n as f32, SEG_H);
+    /// A segmented choice: each option is as wide as the widest label (at least `min_w`
+    /// DIP); the group never gets wider than the row.
+    fn seg_row(&mut self, title: String, items: Vec<(Ctl, String)>, min_w: f32) {
+        let n = items.len().max(1) as f32;
+        let pad = self.d(20.0);
+        let w = items
+            .iter()
+            .map(|(_, t)| self.st.text_w(Face::Mid, t) + pad)
+            .fold(self.d(min_w), f32::max)
+            .min(self.avail() / n);
+        let g = self.side_row(title, None, (w * n, w * n, self.tall(SEG_H)));
         self.nodes.push(Node::Group(g));
-        for k in 0..n {
-            let l = g.l + self.d(seg_w) * k as f32;
-            let r = Rect::new(l, g.t, l + self.d(seg_w), g.b);
-            self.ctl(Ctl::Choice(choice, k), r);
+        for (k, (c, _)) in items.into_iter().enumerate() {
+            let l = g.l + w * k as f32;
+            self.ctl(c, Rect::new(l, g.t, l + w, g.b));
         }
-        self.label(row, self.left(row), g.l, title, None);
     }
 
-    fn button_row(&mut self, b: Btn, w: f32, title: String, sub: Option<String>) {
-        let row = self.row(ROW_H);
-        let c = self.slot(row, self.edge(row), w, BTN);
-        self.ctl(Ctl::Button(b), c);
-        self.label(row, self.left(row), c.l, title, sub);
+    fn choice_row(&mut self, choice: Choice, n: usize, min_w: f32, title: String) {
+        let items = (0..n)
+            .map(|k| (Ctl::Choice(choice, k), self.st.choice_label(choice, k)))
+            .collect();
+        self.seg_row(title, items, min_w);
+    }
+
+    /// A text button of at least `min_w` DIP, with its row title.
+    fn button_row(&mut self, c: Ctl, label: &str, min_w: f32, title: String, sub: Option<String>) {
+        let w = self
+            .d(min_w)
+            .max(self.st.text_w(Face::Mid, label) + self.d(24.0));
+        let r = self.side_row(title, sub, (w, w, self.tall(BTN)));
+        self.ctl(c, r);
+    }
+
+    /// A text button alone on its row, right-aligned (a note above explains it).
+    #[cfg(feature = "plus")]
+    fn bare_button_row(&mut self, c: Ctl, label: &str) {
+        let w = self.st.text_w(Face::Mid, label) + self.d(28.0);
+        let r = self.bare_row(w, self.tall(BTN));
+        self.ctl(c, r);
+    }
+
+    /// Title, slider and value; `sample` is the widest value, so the slider never moves.
+    fn slider_row(&mut self, c: Ctl, title: String, value: String, sample: &str) {
+        let (gap, vw) = (self.d(8.0), self.st.text_w(Face::Value, sample));
+        let ch = self
+            .d(SLIDER_H)
+            .max(self.st.text_h(Face::Value, sample, vw));
+        let size = (self.d(200.0) + gap + vw, self.d(110.0) + gap + vw, ch);
+        let cl = self.side_row(title, None, size);
+        let value_box = Rect::new(cl.r - vw, cl.t, cl.r, cl.b);
+        self.nodes.push(Node::Value(value, value_box));
+        self.ctl(c, Rect::new(cl.l, cl.t, value_box.l - gap, cl.b));
+    }
+
+    /// Title and a value on the right (wrapped when long).
+    #[cfg(feature = "plus")]
+    fn value_row(&mut self, title: String, text: String) {
+        let w = (self.st.text_w(Face::Value, &text)).min(0.55 * self.avail());
+        let h = self.st.text_h(Face::Value, &text, w);
+        let cl = self.side_row(title, None, (w, w, h));
+        self.nodes.push(Node::Value(text, cl));
+    }
+
+    /// A text field of about `w` DIP (wider with larger text, never past half the row).
+    fn field_row(&mut self, f: (usize, Kind), w: f32, title: String, sub: Option<String>) {
+        let fw = self.tall(w).min(0.55 * self.avail());
+        let rect = self.side_row(title, sub, (fw, fw, self.tall(FIELD_H)));
+        self.nodes.push(Node::Field {
+            rect,
+            mon: f.0,
+            kind: f.1,
+        });
+    }
+
+    /// A caption spanning the card, as tall as its text.
+    #[cfg(feature = "plus")]
+    fn note_row(&mut self, text: String) {
+        let w = self.avail();
+        let h = self.st.text_h(Face::Caption, &text, w);
+        let row = self.row(h + 2.0 * self.d(6.0));
+        let rect = Rect::new(
+            self.left(row),
+            row.t + self.d(6.0),
+            self.edge(row),
+            row.b - self.d(6.0),
+        );
+        self.nodes.push(Node::Note(text, rect));
+    }
+
+    /// A full-width clickable row of `text` (at least `min_h` DIP tall).
+    #[cfg(feature = "plus")]
+    fn pick_row(&mut self, c: Ctl, text: &str, min_h: f32) {
+        let h = self.st.text_h(Face::Body, text, self.avail());
+        let row = self.row(self.d(min_h).max(h + 2.0 * self.d(VPAD)));
+        self.ctl(c, row);
     }
 }
 
@@ -654,6 +824,39 @@ struct Pal {
     thumb: Rgb,
     /// Outline of the cards.
     edge: (Rgb, f32),
+    /// High contrast is on: everything is opaque system colors.
+    hc: bool,
+    /// Opaque boundary of buttons, segmented groups, switches and the slider track, and
+    /// of text fields (WCAG 1.4.11: 3:1 against the surface).
+    ctl: Rgb,
+    field_edge: Rgb,
+    /// Resting fill, hover fill and text of buttons and segments, and the text on a
+    /// hovered one.
+    btn_face: (Rgb, f32),
+    hot: (Rgb, f32),
+    btn_text: Rgb,
+    hot_text: Rgb,
+    sep: (Rgb, f32),
+    /// Disabled text in high contrast.
+    gray: Rgb,
+    /// What the card looks like, as one opaque color: monitor colors must show on it.
+    surface: Rgb,
+}
+
+impl Pal {
+    /// Opacity for secondary text and soft marks: solid in high contrast.
+    fn weak(&self, alpha: f32) -> f32 {
+        if self.hc { 1.0 } else { alpha }
+    }
+
+    /// Color and opacity for something disabled.
+    fn faded(&self, alpha: f32) -> (Rgb, f32) {
+        if self.hc {
+            (self.gray, 1.0)
+        } else {
+            (self.text, alpha)
+        }
+    }
 }
 
 fn pal(theme: &Theme, mica: bool) -> Pal {
@@ -666,29 +869,61 @@ fn pal(theme: &Theme, mica: bool) -> Pal {
             field: c.window,
             thumb: c.window,
             edge: (c.text, 1.0),
+            hc: true,
+            ctl: c.button_text,
+            field_edge: c.text,
+            btn_face: (c.button_face, 1.0),
+            hot: (c.highlight, 1.0),
+            btn_text: c.button_text,
+            hot_text: c.highlight_text,
+            sep: (c.text, 1.0),
+            gray: c.gray,
+            surface: c.window,
         };
     }
     if theme.apps_light {
+        let card_alpha = if mica { ui::LIGHT_CARD_ALPHA } else { 1.0 };
         Pal {
-            page: Rgb::new(0xF3, 0xF3, 0xF3),
-            card: (Rgb::WHITE, if mica { 0.7 } else { 1.0 }),
-            text: Rgb::new(0x1B, 0x1B, 0x1B),
-            field: Rgb::WHITE,
+            page: ui::LIGHT_PAGE,
+            card: (ui::LIGHT_CARD, card_alpha),
+            text: ui::LIGHT_TEXT,
+            field: ui::LIGHT_FIELD,
             thumb: Rgb::WHITE,
             edge: (Rgb::BLACK, 0.12),
+            hc: false,
+            ctl: ui::EDGE,
+            field_edge: ui::EDGE,
+            btn_face: (ui::LIGHT_TEXT, 0.06),
+            hot: (ui::LIGHT_TEXT, 0.1),
+            btn_text: ui::LIGHT_TEXT,
+            hot_text: ui::LIGHT_TEXT,
+            sep: (ui::LIGHT_TEXT, 0.08),
+            gray: ui::LIGHT_TEXT,
+            surface: mix(ui::LIGHT_CARD, ui::LIGHT_PAGE, 1.0 - card_alpha),
         }
     } else {
         Pal {
-            page: Rgb::new(0x20, 0x20, 0x20),
+            page: ui::DARK_PAGE,
             card: if mica {
                 (Rgb::WHITE, 0.05)
             } else {
-                (Rgb::new(0x2B, 0x2B, 0x2B), 1.0)
+                (ui::DARK_CARD, 1.0)
             },
             text: Rgb::WHITE,
-            field: Rgb::new(0x34, 0x34, 0x34),
-            thumb: Rgb::new(0x45, 0x45, 0x45),
+            field: ui::DARK_FIELD,
+            thumb: ui::DARK_THUMB,
             edge: (Rgb::BLACK, 0.12),
+            hc: false,
+            ctl: ui::EDGE,
+            field_edge: ui::EDGE,
+            btn_face: (Rgb::WHITE, 0.06),
+            hot: (Rgb::WHITE, 0.1),
+            btn_text: Rgb::WHITE,
+            hot_text: Rgb::WHITE,
+            sep: (Rgb::WHITE, 0.08),
+            gray: Rgb::WHITE,
+            // The lightest dark surface a monitor color sits on (the slider thumb).
+            surface: ui::DARK_THUMB,
         }
     }
 }
@@ -701,16 +936,40 @@ fn colorref(c: Rgb) -> COLORREF {
 // State
 // ---------------------------------------------------------------------------
 
+/// The text formats; all but `mid` and `glyph` wrap onto more lines.
 struct Fonts {
     body: IDWriteTextFormat,
     semi: IDWriteTextFormat,
     caption: IDWriteTextFormat,
     value: IDWriteTextFormat,
+    /// Centered, one line, ellipsis: button and segment labels.
     mid: IDWriteTextFormat,
     glyph: IDWriteTextFormat,
-    /// Caption that wraps over several lines.
-    #[cfg(feature = "plus")]
-    note: IDWriteTextFormat,
+}
+
+/// Measured text: `(face, wrap width, text)` to `(width, height)`.
+type Measured = HashMap<(Face, u32, String), (f32, f32)>;
+
+/// A text format, to measure text for the layout.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Face {
+    Body,
+    Semi,
+    Caption,
+    Value,
+    Mid,
+}
+
+impl Fonts {
+    fn get(&self, face: Face) -> &IDWriteTextFormat {
+        match face {
+            Face::Body => &self.body,
+            Face::Semi => &self.semi,
+            Face::Caption => &self.caption,
+            Face::Value => &self.value,
+            Face::Mid => &self.mid,
+        }
+    }
 }
 
 struct Target {
@@ -737,10 +996,14 @@ struct State {
     icon_font: &'static str,
     /// Mica backdrop accepted by DWM.
     mica: bool,
-    fonts: Option<(u32, Fonts)>,
+    /// Text formats and the `(dpi, text size)` they were made for.
+    fonts: Fonts,
+    font_key: (u32, u32),
+    /// Measured text: `(face, wrap width, text)` to `(width, height)`.
+    measured: RefCell<Measured>,
     target: Option<Target>,
-    /// GDI font of the EDITs, with the DPI it was made for.
-    gdi_font: Option<(u32, HFONT)>,
+    /// GDI font of the EDITs, with the `(dpi, text size)` it was made for.
+    gdi_font: Option<((u32, u32), HFONT)>,
     /// Background brush of the EDITs (the field color).
     edit_brush: HBRUSH,
     edits: Vec<Edit>,
@@ -750,6 +1013,8 @@ struct State {
     theme: Theme,
     pal: Pal,
     dpi: u32,
+    /// Windows' text size, 1.0 to 2.25 (Settings > Accessibility > Text size).
+    ts: f32,
     /// Scroll offset in device pixels.
     scroll: f32,
     bar: scrollbar::BarState,
@@ -848,13 +1113,56 @@ impl State {
             .unwrap_or_else(|| m.friendly.clone())
     }
 
+    // --- text measuring ---------------------------------------------------
+
+    /// Size of `text` set in `face`, wrapped to `max_w` pixels (a huge width: one line).
+    fn measure(&self, face: Face, text: &str, max_w: f32) -> (f32, f32) {
+        let key = (
+            face,
+            max_w.clamp(1.0, 100_000.0).round() as u32,
+            text.to_string(),
+        );
+        if let Some(&size) = self.measured.borrow().get(&key) {
+            return size;
+        }
+        let measured = text_size(&self.dwrite, self.fonts.get(face), text, key.1 as f32);
+        let line = 20.0 * self.scale() * self.ts;
+        let size = measured.unwrap_or((text.chars().count() as f32 * line * 0.5, line));
+        let mut cache = self.measured.borrow_mut();
+        if cache.len() > 512 {
+            cache.clear();
+        }
+        cache.insert(key, size);
+        size
+    }
+
+    /// Width of `text` on one line, with a little slack so it never wraps when drawn.
+    fn text_w(&self, face: Face, text: &str) -> f32 {
+        self.measure(face, text, 100_000.0).0 + 2.0
+    }
+
+    /// Height of `text` wrapped to `w` pixels.
+    fn text_h(&self, face: Face, text: &str, w: f32) -> f32 {
+        self.measure(face, text, w).1
+    }
+
+    /// A monitor's color as drawn: lightened or darkened until it shows (3:1) on the card;
+    /// the accent in high contrast.
+    fn mon_color(&self, color: Rgb) -> Rgb {
+        if self.pal.hc {
+            self.theme.app_accent()
+        } else {
+            ensure_contrast(color, self.pal.surface, 3.0)
+        }
+    }
+
     // --- geometry ---------------------------------------------------------
 
     fn layout(&self) -> Layout {
-        let (s, lang) = (self.scale(), self.lang());
+        let lang = self.lang();
         let g = &self.snap.config.general;
         let t = |k: Key| tr(lang, k).to_string();
-        let mut b = Builder::new(s);
+        let mut b = Builder::new(self);
 
         b.heading(Key::SecGeneral);
         b.begin_card();
@@ -865,23 +1173,25 @@ impl State {
         }
         b.toggle_row(Toggle::Updates, t(Key::LblCheckUpdates), None);
         let version = tr_with(lang, Key::LblVersion, &update::version_label());
-        let status = match &self.snap.update {
-            UpdateStatus::Idle | UpdateStatus::Available(_) => None,
-            UpdateStatus::Checking => Some(t(Key::UpdChecking)),
-            UpdateStatus::UpToDate(v) => Some(tr_with(lang, Key::UpdUpToDate, v)),
-            UpdateStatus::Failed(e) => Some(tr_with(lang, Key::UpdCheckFailed, e)),
-        };
-        b.button_row(Btn::CheckNow, 120.0, version, status);
+        b.button_row(
+            Ctl::Button(Btn::CheckNow),
+            &t(Key::BtnCheckNow),
+            120.0,
+            version,
+            self.update_status_text(),
+        );
         if let UpdateStatus::Available(v) = &self.snap.update {
             b.button_row(
-                Btn::Install,
+                Ctl::Button(Btn::Install),
+                &t(Key::BtnInstall),
                 120.0,
                 tr_with(lang, Key::UpdAvailable, v),
                 None,
             );
         }
         b.button_row(
-            Btn::Kofi,
+            Ctl::Button(Btn::Kofi),
+            &t(Key::BtnKofi),
             90.0,
             t(Key::SupportTitle),
             Some(t(Key::SupportCaption)),
@@ -906,8 +1216,7 @@ impl State {
         b.heading(Key::SecMonitors);
         if self.snap.monitors.is_empty() {
             b.begin_card();
-            let row = b.row(ROW_H);
-            b.label(row, b.left(row), row.r, t(Key::NoMonitors), None);
+            b.text_row(t(Key::NoMonitors));
             b.end_card(SECTION_GAP);
         }
         for i in 0..self.snap.monitors.len() {
@@ -916,21 +1225,22 @@ impl State {
 
         b.heading(Key::SecAdvanced);
         b.begin_card();
-        let row = b.row(ROW_H);
-        let value = Rect::new(b.edge(row) - b.d(64.0), row.t, b.edge(row), row.b);
-        let slider = b.slot(row, value.l - b.d(8.0), 200.0, SLIDER_H);
-        b.nodes
-            .push(Node::Value(format!("{} ms", g.write_interval_ms), value));
-        b.ctl(Ctl::Slider(Slide::Interval), slider);
-        b.label(row, b.left(row), slider.l, t(Key::LblWriteInterval), None);
+        b.slider_row(
+            Ctl::Slider(Slide::Interval),
+            t(Key::LblWriteInterval),
+            format!("{} ms", g.write_interval_ms),
+            "500 ms",
+        );
         b.button_row(
-            Btn::OpenConfig,
+            Ctl::Button(Btn::OpenConfig),
+            &t(Key::BtnOpen),
             110.0,
             t(Key::LblConfigFile),
             Some(self.snap.config_path.clone()),
         );
         b.button_row(
-            Btn::OpenLog,
+            Ctl::Button(Btn::OpenLog),
+            &t(Key::BtnOpen),
             110.0,
             t(Key::LblLogFile),
             Some(self.snap.log_path.clone()),
@@ -943,6 +1253,33 @@ impl State {
         }
     }
 
+    /// The update status line of the General card (none while idle or when a newer
+    /// version is offered, which has its own row).
+    fn update_status_text(&self) -> Option<String> {
+        let lang = self.lang();
+        match &self.snap.update {
+            UpdateStatus::Idle | UpdateStatus::Available(_) => None,
+            UpdateStatus::Checking => Some(tr(lang, Key::UpdChecking).to_string()),
+            UpdateStatus::UpToDate(v) => Some(tr_with(lang, Key::UpdUpToDate, v)),
+            UpdateStatus::Failed(e) => Some(tr_with(lang, Key::UpdCheckFailed, e)),
+        }
+    }
+
+    /// The update check's outcome as a sentence, when it differs from `before` (a result,
+    /// not "checking"), for a screen reader.
+    fn update_result_text(&self, before: &UpdateStatus) -> Option<String> {
+        let lang = self.lang();
+        let now = &self.snap.update;
+        if now == before {
+            return None;
+        }
+        match now {
+            UpdateStatus::Available(v) => Some(tr_with(lang, Key::UpdAvailable, v)),
+            UpdateStatus::UpToDate(_) | UpdateStatus::Failed(_) => self.update_status_text(),
+            UpdateStatus::Idle | UpdateStatus::Checking => None,
+        }
+    }
+
     /// One monitor's card: header, optional palette, name, badge, tray toggle and limits.
     fn monitor_card(&self, b: &mut Builder, i: usize) {
         let (lang, m) = (self.lang(), &self.snap.monitors[i]);
@@ -950,18 +1287,14 @@ impl State {
         let t = |k: Key| tr(lang, k).to_string();
         b.begin_card();
 
-        let row = b.row(MON_ROW_H);
-        let down = b.slot(row, b.edge(row), BTN, BTN);
-        let up = b.slot(row, down.l - b.d(4.0), BTN, BTN);
-        let dot = Rect::new(
-            b.left(row),
-            row.cy() - b.d(BTN) / 2.0,
-            b.left(row) + b.d(BTN),
-            row.cy() + b.d(BTN) / 2.0,
-        );
-        b.ctl(Ctl::Button(Btn::Color(i)), dot);
-        b.ctl(Ctl::Button(Btn::Up(i)), up);
-        b.ctl(Ctl::Button(Btn::Down(i)), down);
+        // Header: color dot, name (wrapped) and state, move buttons.
+        let (btn, gap) = (b.d(BTN), b.d(GAP));
+        let (card_l, card_r) = (b.d(MARGIN), b.d(WIDTH - MARGIN));
+        let dot_l = card_l + b.d(PAD);
+        let down_l = card_r - b.d(PAD) - btn;
+        let up_l = down_l - b.d(4.0) - btn;
+        let text_l = dot_l + btn + gap;
+        let text_w = up_l - gap - text_l;
         let state = match m.state {
             MonitorState::Active => None,
             MonitorState::Unresponsive => Some(Key::Unresponsive),
@@ -977,19 +1310,32 @@ impl State {
             MonitorState::NotControllable | MonitorState::BuiltInOff | MonitorState::Hidden
         );
         let sub = (!sub.is_empty()).then(|| sub.join(" · "));
-        b.label(row, dot.r + b.d(12.0), up.l, self.mon_name(i), sub);
+        let name = self.mon_name(i);
+        let (th, sh) = b.text_heights(&name, sub.as_deref(), text_w);
+        let row = b.row(b.d(MON_ROW_H).max(th + sh + 2.0 * b.d(VPAD)));
+        let square = |l: f32| Rect::new(l, row.cy() - btn / 2.0, l + btn, row.cy() + btn / 2.0);
+        b.ctl(Ctl::Button(Btn::Color(i)), square(dot_l));
+        b.ctl(Ctl::Button(Btn::Up(i)), square(up_l));
+        b.ctl(Ctl::Button(Btn::Down(i)), square(down_l));
+        b.put_label(
+            row,
+            (text_l, row.cy() - (th + sh) / 2.0),
+            text_w,
+            (name, sub),
+        );
         if let Some(Node::Label { dim: d, .. }) = b.nodes.last_mut() {
             *d = dim;
         }
 
         if self.picker.as_deref() == Some(m.id.as_str()) {
-            let row = b.row(PALETTE_ROW_H);
+            let field_h = b.tall(FIELD_H);
+            let row = b.row(b.d(PALETTE_ROW_H).max(field_h + 2.0 * b.d(VPAD)));
             for k in 0..PALETTE.len() {
                 let cx = b.left(row) + b.d(14.0 + SWATCH_STEP * k as f32);
-                let r = Rect::centered(cx, row.cy(), b.d(SWATCH_STEP), b.d(BTN));
+                let r = Rect::centered(cx, row.cy(), b.d(SWATCH_STEP), btn);
                 b.ctl(Ctl::Swatch(i, k), r);
             }
-            let rect = b.slot(row, b.edge(row), 96.0, FIELD_H);
+            let rect = b.slot(row, b.edge(row), b.tall(96.0), field_h);
             b.nodes.push(Node::Field {
                 rect,
                 mon: i,
@@ -997,34 +1343,16 @@ impl State {
             });
         }
 
-        let row = b.row(ROW_H);
-        let rect = b.slot(row, b.edge(row), 220.0, FIELD_H);
-        b.nodes.push(Node::Field {
-            rect,
-            mon: i,
-            kind: Kind::Alias,
-        });
         let hint = tr_with(lang, Key::HintAlias, &m.friendly);
-        b.label(row, b.left(row), rect.l, t(Key::LblName), Some(hint));
-
-        let row = b.row(ROW_H);
-        let rect = b.slot(row, b.edge(row), 56.0, FIELD_H);
-        b.nodes.push(Node::Field {
-            rect,
-            mon: i,
-            kind: Kind::Badge,
-        });
-        b.label(row, b.left(row), rect.l, t(Key::LblBadge), None);
-
+        b.field_row((i, Kind::Alias), 220.0, t(Key::LblName), Some(hint));
+        b.field_row((i, Kind::Badge), 56.0, t(Key::LblBadge), None);
         b.toggle_row(Toggle::Shown(i), t(Key::LblShowInTray), None);
-
-        let row = b.row(ROW_H);
-        let value = Rect::new(b.edge(row) - b.d(72.0), row.t, b.edge(row), row.b);
-        let slider = b.slot(row, value.l - b.d(8.0), 200.0, SLIDER_H);
-        b.nodes
-            .push(Node::Value(format!("{} – {}", ms.min, ms.max), value));
-        b.ctl(Ctl::Slider(Slide::Range(i)), slider);
-        b.label(row, b.left(row), slider.l, t(Key::LblLimits), None);
+        b.slider_row(
+            Ctl::Slider(Slide::Range(i)),
+            t(Key::LblLimits),
+            format!("{} – {}", ms.min, ms.max),
+            "100 – 100",
+        );
 
         b.end_card(CARD_GAP);
     }
@@ -1081,6 +1409,7 @@ impl State {
                 let _ = SetWindowTextW(self.hwnd, PCWSTR(title.as_ptr()));
             }
         }
+        self.ensure_fonts();
         self.ensure_gdi_font();
         let layout = self.layout();
         self.scroll = self.scroll.clamp(0.0, self.max_scroll(&layout));
@@ -1094,6 +1423,12 @@ impl State {
 
     /// Colors or accessibility settings may have changed: redo what depends on them.
     fn on_theme_change(&mut self) {
+        // Text size changes arrive as WM_SETTINGCHANGE too: relayout with the new fonts.
+        let ts = theme::text_scale();
+        if ts != self.ts {
+            self.ts = ts;
+            self.sync_all();
+        }
         let theme = Theme::read();
         if theme == self.theme {
             return;
@@ -1369,10 +1704,11 @@ impl State {
     }
 
     fn ensure_gdi_font(&mut self) {
-        if self.gdi_font.is_some_and(|(dpi, _)| dpi == self.dpi) {
+        let key = (self.dpi, self.ts.to_bits());
+        if self.gdi_font.is_some_and(|(k, _)| k == key) {
             return;
         }
-        let height = -(14.0 * self.scale()).round() as i32;
+        let height = -(14.0 * self.scale() * self.ts).round() as i32;
         let face = HSTRING::from(self.text_font);
         // SAFETY: plain GDI font creation; the face name outlives the call.
         let font = unsafe {
@@ -1404,7 +1740,7 @@ impl State {
                 );
             }
         }
-        if let Some((_, old)) = self.gdi_font.replace((self.dpi, font)) {
+        if let Some((_, old)) = self.gdi_font.replace((key, font)) {
             // SAFETY: the EDITs no longer use the old font.
             unsafe {
                 let _ = DeleteObject(HGDIOBJ(old.0));
@@ -1513,9 +1849,9 @@ impl State {
                 };
                 let r = Rect::new(
                     f.l + EDIT_PAD * s,
-                    f.cy() - EDIT_H * s / 2.0 - self.scroll,
+                    f.cy() - EDIT_H * s * self.ts / 2.0 - self.scroll,
                     f.r - EDIT_PAD * s,
-                    f.cy() + EDIT_H * s / 2.0 - self.scroll,
+                    f.cy() + EDIT_H * s * self.ts / 2.0 - self.scroll,
                 );
                 let _ = SetWindowPos(
                     e.hwnd,
@@ -1722,14 +2058,26 @@ impl Canvas<'_> {
         };
     }
 
-    fn switch(&self, r: Rect, on: bool, accent: Rgb) {
-        let s = self.s;
+    fn switch(&self, r: Rect, on: bool, accent: Rgb, enabled: bool) {
+        let (s, pal) = (self.s, self.pal);
+        let radius = (r.b - r.t) / 2.0;
+        if !enabled && pal.hc {
+            // Disabled in high contrast: gray outline and knob, no fill.
+            let x = if on { r.r - 10.0 * s } else { r.l + 10.0 * s };
+            self.frame(r, radius, pal.gray, 1.0);
+            self.circle(x, r.cy(), 5.0 * s, pal.gray, 1.0);
+            return;
+        }
         if on {
             self.pill(r, accent, 1.0);
             self.circle(r.r - 10.0 * s, r.cy(), 6.0 * s, text_on(accent), 1.0);
         } else {
-            self.frame(r, (r.b - r.t) / 2.0, self.pal.text, 0.6);
-            self.circle(r.l + 10.0 * s, r.cy(), 5.0 * s, self.pal.text, 0.8);
+            self.frame(r, radius, pal.ctl, 1.0);
+            self.circle(r.l + 10.0 * s, r.cy(), 5.0 * s, pal.ctl, 1.0);
+        }
+        if !enabled {
+            // Greyed out: veil the switch with the card colour.
+            self.fill(r, radius, pal.card.0, 0.6);
         }
     }
 
@@ -1740,13 +2088,13 @@ impl Canvas<'_> {
         let cy = r.cy();
         let track =
             |a: f32, b: f32| Rect::new(a, cy - TRACK_H * s / 2.0, b, cy + TRACK_H * s / 2.0);
-        self.pill(track(r.l, r.r), pal.text, 0.45);
+        self.pill(track(r.l, r.r), pal.ctl, 1.0);
         let (xl, xh) = (x_at(r, s, lo), x_at(r, s, hi));
         self.pill(track(if two { xl } else { r.l }, xh), color, 1.0);
         let thumbs: &[f32] = if two { &[xl, xh] } else { &[xh] };
         for &x in thumbs {
-            self.circle(x, cy, THUMB_R * s, Rgb::BLACK, 0.25);
-            self.circle(x, cy, (THUMB_R - 0.5) * s, pal.thumb, 1.0);
+            self.circle(x, cy, THUMB_R * s, pal.ctl, 1.0);
+            self.circle(x, cy, (THUMB_R - 1.0) * s, pal.thumb, 1.0);
             let dot = match (pressed, hot) {
                 (true, _) => 4.0,
                 (_, true) => 6.0,
@@ -1757,15 +2105,35 @@ impl Canvas<'_> {
     }
 }
 
-/// The text formats at `dpi`.
+/// Size of `text` set in `format` and wrapped to `max_w` pixels.
+fn text_size(
+    dwrite: &IDWriteFactory,
+    format: &IDWriteTextFormat,
+    text: &str,
+    max_w: f32,
+) -> Option<(f32, f32)> {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let mut m = DWRITE_TEXT_METRICS::default();
+    // SAFETY: valid factory and format; `wide` outlives the call; `m` is a valid out-pointer.
+    unsafe {
+        dwrite
+            .CreateTextLayout(&wide, format, max_w, 100_000.0)
+            .and_then(|l| l.GetMetrics(&mut m))
+            .ok()?;
+    }
+    Some((m.width.ceil(), m.height.ceil()))
+}
+
+/// The text formats at `dpi`, with the text `ts` times larger (Windows' text size).
 fn make_fonts(
     dwrite: &IDWriteFactory,
     text_font: &str,
     icon_font: &str,
-    dpi: u32,
+    (dpi, ts): (u32, f32),
 ) -> Option<Fonts> {
     let s = dpi as f32 / 96.0;
-    let make = |family: &str, size: f32, weight, align| -> Option<IDWriteTextFormat> {
+    // Text sizes scale with `ts`; the icon glyphs do not.
+    let make = |family: &str, size: f32, weight, align, wrap: bool| -> Option<IDWriteTextFormat> {
         // SAFETY: factory call with valid arguments; the text format is ours.
         unsafe {
             let f = dwrite
@@ -1782,7 +2150,12 @@ fn make_fonts(
             f.SetTextAlignment(align).ok()?;
             f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)
                 .ok()?;
-            f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP).ok()?;
+            let wrapping = if wrap {
+                DWRITE_WORD_WRAPPING_WRAP
+            } else {
+                DWRITE_WORD_WRAPPING_NO_WRAP
+            };
+            f.SetWordWrapping(wrapping).ok()?;
             Some(f)
         }
     };
@@ -1793,20 +2166,24 @@ fn make_fonts(
         DWRITE_TEXT_ALIGNMENT_TRAILING,
         DWRITE_TEXT_ALIGNMENT_CENTER,
     );
+    let mid_font = make(t, 14.0 * ts, reg, mid, false)?;
+    // One-line labels that still do not fit end in an ellipsis.
+    // SAFETY: our own text format; the trimming sign is created for it.
+    unsafe {
+        let sign = dwrite.CreateEllipsisTrimmingSign(&mid_font).ok()?;
+        let trimming = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            ..Default::default()
+        };
+        mid_font.SetTrimming(&trimming, &sign).ok()?;
+    }
     Some(Fonts {
-        body: make(t, 14.0, reg, lead)?,
-        semi: make(t, 14.0, semi, lead)?,
-        caption: make(t, 12.0, reg, lead)?,
-        value: make(t, 14.0, reg, trail)?,
-        mid: make(t, 14.0, reg, mid)?,
-        glyph: make(i, 16.0, reg, mid)?,
-        #[cfg(feature = "plus")]
-        note: {
-            let note = make(t, 12.0, reg, lead)?;
-            // SAFETY: our own text format.
-            unsafe { note.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP).ok()? };
-            note
-        },
+        body: make(t, 14.0 * ts, reg, lead, true)?,
+        semi: make(t, 14.0 * ts, semi, lead, true)?,
+        caption: make(t, 12.0 * ts, reg, lead, true)?,
+        value: make(t, 14.0 * ts, reg, trail, true)?,
+        mid: mid_font,
+        glyph: make(i, 16.0, reg, mid, false)?,
     })
 }
 
@@ -1865,13 +2242,23 @@ fn sync_target(
 }
 
 impl State {
-    fn ensure_fonts(&mut self) -> Option<()> {
-        if self.fonts.as_ref().is_some_and(|(dpi, _)| *dpi == self.dpi) {
-            return Some(());
+    /// Remake the text formats when the DPI or Windows' text size changed.
+    fn ensure_fonts(&mut self) {
+        let key = (self.dpi, self.ts.to_bits());
+        if self.font_key == key {
+            return;
         }
-        let fonts = make_fonts(&self.dwrite, self.text_font, self.icon_font, self.dpi)?;
-        self.fonts = Some((self.dpi, fonts));
-        Some(())
+        let made = make_fonts(
+            &self.dwrite,
+            self.text_font,
+            self.icon_font,
+            (self.dpi, self.ts),
+        );
+        if let Some(fonts) = made {
+            self.fonts = fonts;
+            self.font_key = key;
+            self.measured.borrow_mut().clear();
+        }
     }
 
     fn ensure_target(&mut self) -> Option<()> {
@@ -1879,16 +2266,17 @@ impl State {
     }
 
     fn paint(&mut self) {
-        if self.ensure_fonts().is_none() || self.ensure_target().is_none() {
+        self.ensure_fonts();
+        if self.ensure_target().is_none() {
             return;
         }
-        let (Some((_, fonts)), Some(target)) = (&self.fonts, &self.target) else {
+        let Some(target) = &self.target else {
             return;
         };
         let cv = Canvas {
             rt: &target.rt,
             brush: &target.brush,
-            fonts,
+            fonts: &self.fonts,
             pal: &self.pal,
             s: self.scale(),
         };
@@ -1932,32 +2320,35 @@ impl State {
                 cv.fill(*r, RADIUS * 2.0 * s, pal.card.0, pal.card.1);
                 cv.frame(*r, RADIUS * 2.0 * s, pal.edge.0, pal.edge.1);
             }
-            Node::Separator(r) => cv.fill(*r, 0.0, pal.text, 0.08),
+            Node::Separator(r) => cv.fill(*r, 0.0, pal.sep.0, pal.sep.1),
             Node::Label {
                 title,
                 sub,
                 rect,
+                th,
                 dim,
+                ..
             } => {
-                let a = if *dim { 0.5 } else { 1.0 };
-                match sub {
-                    Some(sub) => {
-                        let cy = rect.cy();
-                        let top = Rect::new(rect.l, cy - 19.0 * s, rect.r, cy + 1.0 * s);
-                        let bottom = Rect::new(rect.l, cy + 1.0 * s, rect.r, cy + 19.0 * s);
-                        cv.text(title, &fonts.body, top, pal.text, a);
-                        cv.text(sub, &fonts.caption, bottom, pal.text, 0.65 * a);
-                    }
-                    None => cv.text(title, &fonts.body, *rect, pal.text, a),
+                let (color, a) = if *dim {
+                    pal.faded(0.5)
+                } else {
+                    (pal.text, 1.0)
+                };
+                let top = Rect::new(rect.l, rect.t, rect.r, rect.t + th);
+                cv.text(title, &fonts.body, top, color, a);
+                if let Some(sub) = sub {
+                    let bottom = Rect::new(rect.l, rect.t + th, rect.r, rect.b);
+                    let sa = if *dim { a } else { pal.weak(ui::CAPTION_ALPHA) };
+                    cv.text(sub, &fonts.caption, bottom, color, sa);
                 }
             }
             Node::Group(r) => {
-                cv.fill(*r, RADIUS * s, pal.text, 0.06);
-                cv.frame(*r, RADIUS * s, pal.text, 0.1);
+                cv.fill(*r, RADIUS * s, pal.btn_face.0, pal.btn_face.1);
+                cv.frame(*r, RADIUS * s, pal.ctl, 1.0);
             }
             Node::Field { rect, mon, kind } => {
                 cv.fill(*rect, RADIUS * s, pal.field, 1.0);
-                cv.frame(*rect, RADIUS * s, pal.text, 0.18);
+                cv.frame(*rect, RADIUS * s, pal.field_edge, 1.0);
                 // SAFETY: plain focus query.
                 let focus = unsafe { GetFocus() };
                 let focused = self.edits.iter().any(|e| {
@@ -1967,14 +2358,20 @@ impl State {
                             || self.snap.monitors.get(*mon).is_some_and(|m| m.id == e.mon))
                 });
                 if focused {
-                    let line =
-                        Rect::new(rect.l + 2.0 * s, rect.b - 2.0 * s, rect.r - 2.0 * s, rect.b);
-                    cv.fill(line, s, self.theme.app_accent(), 1.0);
+                    // The standard focus ring: 2 px, 2 px outside the field.
+                    let o = rect.inset(-3.0 * s);
+                    cv.outline(o, (RADIUS + 3.0) * s, 2.0 * s, self.theme.app_accent());
                 }
             }
-            Node::Value(text, r) => cv.text(text, &fonts.value, *r, pal.text, 0.85),
+            Node::Value(text, r) => cv.text(text, &fonts.value, *r, pal.text, pal.weak(0.85)),
             #[cfg(feature = "plus")]
-            Node::Note(text, r) => cv.text(text, &fonts.note, *r, pal.text, 0.65),
+            Node::Note(text, r) => cv.text(
+                text,
+                &fonts.caption,
+                *r,
+                pal.text,
+                pal.weak(ui::CAPTION_ALPHA),
+            ),
             Node::Ctl(ctl, r) => self.draw_ctl(cv, *ctl, *r),
         }
     }
@@ -1984,7 +2381,7 @@ impl State {
         let accent = self.theme.app_accent();
         let hot = self.hover == Some(ctl);
         match ctl {
-            Ctl::Toggle(t) => cv.switch(r, self.toggle_on(t), accent),
+            Ctl::Toggle(t) => cv.switch(r, self.toggle_on(t), accent, true),
             Ctl::Choice(c, k) => {
                 let label = self.choice_label(c, k);
                 self.draw_segment(cv, r, &label, self.choice_selected(c, k), hot);
@@ -1992,7 +2389,7 @@ impl State {
             Ctl::Slider(slide) => {
                 let (color, two) = match slide {
                     Slide::Interval => (accent, false),
-                    Slide::Range(i) => (self.snap.monitors[i].color, true),
+                    Slide::Range(i) => (self.mon_color(self.snap.monitors[i].color), true),
                 };
                 let pressed = match (slide, self.drag) {
                     (Slide::Interval, Some(Drag::Interval)) => true,
@@ -2006,48 +2403,42 @@ impl State {
                 let a = if matches!(m.state, MonitorState::Active | MonitorState::ReadOnly) {
                     1.0
                 } else {
-                    0.5
+                    pal.weak(0.5)
                 };
-                cv.circle(r.cx(), r.cy(), MON_DOT_R * s, m.color, a);
+                cv.circle(r.cx(), r.cy(), MON_DOT_R * s, self.mon_color(m.color), a);
                 if hot || self.picker.as_ref() == Some(&m.id) {
-                    cv.ring(
-                        r.cx(),
-                        r.cy(),
-                        (MON_DOT_R + 3.0) * s,
-                        1.5 * s,
-                        pal.text,
-                        0.8,
-                    );
+                    let ring = (MON_DOT_R + 2.0) * s;
+                    cv.ring(r.cx(), r.cy(), ring, 1.5 * s, pal.text, pal.weak(0.8));
                 }
             }
             Ctl::Button(b @ (Btn::Up(_) | Btn::Down(_))) => {
-                let a = if self.enabled(ctl) { 1.0 } else { 0.3 };
+                let (color, a) = if self.enabled(ctl) {
+                    (if hot { pal.hot_text } else { pal.text }, 0.9)
+                } else {
+                    pal.faded(0.3)
+                };
                 if hot {
-                    cv.fill(r, RADIUS * s, pal.text, 0.08);
+                    cv.fill(r, RADIUS * s, pal.hot.0, pal.hot.1);
                 }
                 let glyph = if matches!(b, Btn::Up(_)) {
                     "\u{E70E}"
                 } else {
                     "\u{E70D}"
                 };
-                cv.text(glyph, &fonts.glyph, r, pal.text, 0.9 * a);
+                cv.text(glyph, &fonts.glyph, r, color, pal.weak(a));
             }
             Ctl::Button(b) => {
-                let key = match b {
-                    Btn::CheckNow => Key::BtnCheckNow,
-                    Btn::Install => Key::BtnInstall,
-                    Btn::Kofi => Key::BtnKofi,
-                    _ => Key::BtnOpen,
-                };
-                self.draw_button(cv, r, tr(self.lang(), key), hot);
+                self.draw_button(cv, r, tr(self.lang(), btn_key(b)), hot);
             }
             Ctl::Swatch(i, k) => {
                 let current = self.snap.monitors[i].color == PALETTE[k];
-                cv.circle(r.cx(), r.cy(), SWATCH_R * s, PALETTE[k], 1.0);
+                let color = self.mon_color(PALETTE[k]);
+                cv.circle(r.cx(), r.cy(), SWATCH_R * s, color, 1.0);
+                let ring = (SWATCH_R + 2.0) * s;
                 if current {
-                    cv.ring(r.cx(), r.cy(), (SWATCH_R + 3.0) * s, 1.5 * s, pal.text, 1.0);
+                    cv.ring(r.cx(), r.cy(), ring, 1.5 * s, pal.text, 1.0);
                 } else if hot {
-                    cv.ring(r.cx(), r.cy(), (SWATCH_R + 3.0) * s, 1.0 * s, pal.text, 0.5);
+                    cv.ring(r.cx(), r.cy(), ring, 1.0 * s, pal.text, pal.weak(0.5));
                 }
             }
             #[cfg(feature = "plus")]
@@ -2058,22 +2449,43 @@ impl State {
     /// One option of a segmented choice.
     fn draw_segment(&self, cv: &Canvas, r: Rect, label: &str, selected: bool, hot: bool) {
         let (pal, s, accent) = (cv.pal, cv.s, self.theme.app_accent());
+        let pad = Rect::new(r.l + 4.0 * s, r.t, r.r - 4.0 * s, r.b);
         if selected {
             cv.fill(r.inset(2.0 * s), (RADIUS - 1.0) * s, accent, 1.0);
-            cv.text(label, &cv.fonts.mid, r, text_on(accent), 1.0);
+            cv.text(label, &cv.fonts.mid, pad, text_on(accent), 1.0);
         } else {
+            let color = if hot { pal.hot_text } else { pal.btn_text };
             if hot {
-                cv.fill(r.inset(2.0 * s), (RADIUS - 1.0) * s, pal.text, 0.08);
+                cv.fill(r.inset(2.0 * s), (RADIUS - 1.0) * s, pal.hot.0, pal.hot.1);
             }
-            cv.text(label, &cv.fonts.mid, r, pal.text, 1.0);
+            cv.text(label, &cv.fonts.mid, pad, color, 1.0);
         }
     }
 
     fn draw_button(&self, cv: &Canvas, r: Rect, label: &str, hot: bool) {
         let (pal, s) = (cv.pal, cv.s);
-        cv.fill(r, RADIUS * s, pal.text, if hot { 0.12 } else { 0.06 });
-        cv.frame(r, RADIUS * s, pal.text, 0.12);
-        cv.text(label, &cv.fonts.mid, r, pal.text, 1.0);
+        let (fill, text) = if hot {
+            (pal.hot, pal.hot_text)
+        } else {
+            (pal.btn_face, pal.btn_text)
+        };
+        cv.fill(r, RADIUS * s, fill.0, fill.1);
+        cv.frame(r, RADIUS * s, pal.ctl, 1.0);
+        let pad = Rect::new(r.l + 4.0 * s, r.t, r.r - 4.0 * s, r.b);
+        cv.text(label, &cv.fonts.mid, pad, text, 1.0);
+    }
+}
+
+/// The text of a button (or, for the icon buttons, its accessible name).
+fn btn_key(b: Btn) -> Key {
+    match b {
+        Btn::CheckNow => Key::BtnCheckNow,
+        Btn::Install => Key::BtnInstall,
+        Btn::Kofi => Key::BtnKofi,
+        Btn::Color(_) => Key::A11yColor,
+        Btn::Up(_) => Key::A11yMoveUp,
+        Btn::Down(_) => Key::A11yMoveDown,
+        Btn::OpenConfig | Btn::OpenLog => Key::BtnOpen,
     }
 }
 
@@ -2192,15 +2604,18 @@ fn create(snap: Snapshot) -> Option<HWND> {
                 "Segoe MDL2 Assets"
             };
             let pal = pal(&theme, mica);
+            let ts = theme::text_scale();
             Some(State {
                 hwnd,
                 hinst,
+                fonts: make_fonts(&dwrite, text_font, icon_font, (dpi, ts))?,
                 d2d,
                 dwrite,
                 text_font,
                 icon_font,
                 mica,
-                fonts: None,
+                font_key: (dpi, ts.to_bits()),
+                measured: RefCell::new(Measured::new()),
                 target: None,
                 gdi_font: None,
                 edit_brush: CreateSolidBrush(colorref(pal.field)),
@@ -2210,6 +2625,7 @@ fn create(snap: Snapshot) -> Option<HWND> {
                 theme,
                 pal,
                 dpi,
+                ts,
                 scroll: 0.0,
                 bar: scrollbar::BarState::default(),
                 hover: None,
@@ -2438,7 +2854,7 @@ unsafe extern "system" fn wnd_proc(
             // SAFETY: default processing with the arguments we were given.
             return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
         }
-        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             with_state(State::on_theme_change);
             invalidate(hwnd);
         }

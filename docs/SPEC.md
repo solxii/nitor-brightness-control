@@ -48,7 +48,7 @@ Windows has no built-in brightness control for external monitors. The author has
 - **G2**: Mouse wheel over a tray icon adjusts that monitor.
 - **G3**: A flyout that looks native on Windows 11 and acceptable on Windows 10.
 - **G4**: Portable: one exe, runs from any folder, writes only its config file (and, during an update, the new exe next to itself).
-- **G5**: Global hotkeys and a CLI with ClickMonitorDDC-flavored brightness syntax.
+- **G5**: A CLI with ClickMonitorDDC-flavored brightness syntax. Global hotkeys are planned, not implemented.
 - **G6**: Safe DDC/CI behavior: no write floods, no risky probes, minimal EEPROM writes.
 
 ### Non-goals
@@ -117,12 +117,16 @@ The wheel step is fixed by Nitor's setting, independent of the Windows "lines pe
 - **Updates**: UI updates instantly while dragging; DDC writes are throttled (§7.2).
 - **Freshness**: on open, values are refreshed from the monitors (configurable).
 
-### 4.5 Hotkeys (P1)
+### 4.5 Hotkeys (P1): planned, not implemented
+Nitor reads the `[hotkeys]` section of `Nitor.ini` and keeps it when it saves, but nothing registers or acts on it yet; the product decision is pending. The intended design:
+
 - Global hotkeys bind a **target** (alias, `all`, `cursor`) to an **action** (`+n`, `-n`, `set n`, `toggle a/b`).
 - None bound by default.
 - A hotkey that can't be registered produces a non-modal notification naming the conflict.
 
-### 4.6 OSD (P1)
+### 4.6 OSD (P1): planned, not implemented
+No toast exists yet and Nitor writes no `osd` option; unknown legacy keys such as `osd` and `single_icon_mode` are ignored when read. The intended design:
+
 - When a hotkey or CLI changes brightness while the flyout is closed, a small toast confirms it in the monitor's color.
 - Off by default. Suppressed when a fullscreen app is in the foreground (`SHQueryUserNotificationState`).
 
@@ -174,11 +178,27 @@ Nitor is a SOLXII project and follows its design language while staying at home 
 
 ### Accessibility
 
-Follows the SOLXII accessibility requirements (WCAG 2.2 AA applied to software, plus UI Automation).
+Nitor follows the SOLXII accessibility guidelines, which are based on WCAG 2.2 AA and, for desktop software, the relevant parts of EN 301 549. This is voluntary. The public summary is [`ACCESSIBILITY-STATEMENT.md`](ACCESSIBILITY-STATEMENT.md) (Italian: [`DICHIARAZIONE-ACCESSIBILITA.md`](DICHIARAZIONE-ACCESSIBILITA.md)); known gaps are in the README.
 
-- **Keyboard.** The flyout and Settings keep a focus stop list in reading order: Tab/Shift+Tab cycle it, a segmented choice or palette is one stop with arrows inside, a two-thumb range has one stop per thumb. Arrows, Page Up/Down and Home/End move sliders by their own step; Space/Enter press. Settings hands Tab to and from its native EDITs (subclass → `WM_APP+3`) and scrolls the focused control into view. The focus ring is 2 px cobalt (the highlight color in high contrast), drawn only after a key press.
-- **UI Automation** (`win/uia.rs`). Each custom-drawn window describes its controls as a flat list of elements (role, name, rectangle, state or range) and handles operations on them; `uia.rs` turns that into a fragment root (answering `WM_GETOBJECT`) with one child per element and the Invoke, Toggle, SelectionItem and RangeValue patterns. The Settings window, which scrolls, also offers the Scroll pattern on its root (position, view size, line/page and percent scrolling), since its scrollbar is custom-drawn. Providers keep no state: every call asks the window again and fails with `UIA_E_ELEMENTNOTAVAILABLE` when the window or control is gone. They are non-agile with COM threading, so UIA calls them on the UI thread. Names start with the visible label (voice commands match what is shown) and add the monitor's name where rows repeat. Focus moves and value changes raise UIA events; the support popup, which never takes focus, raises a notification. The EDITs get names through `IAccPropServices`.
-- **High contrast.** `Theme` reads `SPI_GETHIGHCONTRAST`; while it is on, the window, text and highlight system colors replace the palette and cobalt, surfaces are opaque, and card outlines use the text color.
+**Approach per surface**
+
+- **Flyout and Settings.** They keep a focus stop list in reading order: Tab/Shift+Tab cycle it, a segmented choice or palette is one stop with arrows inside, a two-thumb range has one stop per thumb. Arrows, Page Up/Down and Home/End move sliders by their own step; Space/Enter press; Esc closes. Settings hands Tab to and from its native EDITs (subclass, `WM_APP+3`) and scrolls the focused control into view. The focus ring is 2 px cobalt with a 2 px offset (the system text colour in high contrast), drawn only after a key press.
+- **Map picker.** Arrow keys move the marker, Enter confirms, Esc cancels; it is exposed to UI Automation, and typing a place name is the alternative.
+- **Support popup** (`win/support.rs`). It opens with `WS_EX_NOACTIVATE` so it never steals focus, except while a screen reader runs (`SPI_GETSCREENREADER`): then it opens activated, focus on its first button. A click, or a UI Automation focus request, removes `WS_EX_NOACTIVATE` so the keyboard works. Tab and Shift+Tab cycle the check box, "Not now" and "Support on Ko-fi"; Enter or Space activates, Esc is "Not now". The one-minute auto-close does not run while the popup has focus or the pointer is over it, and key presses restart it. The window has a translated title.
+- **UI Automation** (`win/uia.rs`). Each custom-drawn window describes its controls as a flat list of elements (role, name, rectangle, state or range) and handles operations on them; `uia.rs` turns that into a fragment root (answering `WM_GETOBJECT`) with one child per element and the Invoke, Toggle, SelectionItem and RangeValue patterns. The Settings window, which scrolls, also offers the Scroll pattern on its root, since its scrollbar is custom-drawn. Providers keep no state: every call asks the window again and fails with `UIA_E_ELEMENTNOTAVAILABLE` when the window or control is gone. They are non-agile with COM threading, so UIA calls them on the UI thread. Names start with the visible label (voice commands match what is shown) and add the monitor's name where rows repeat; slider values carry their units. Focus moves and value changes raise UIA events; changes the user did not cause raise a notification. The EDITs get names through `IAccPropServices`.
+- **High contrast.** `Theme` reads `SPI_GETHIGHCONTRAST`; while it is on, the window, text and highlight system colors replace the palette and cobalt, surfaces are opaque, card outlines use the text color, and the tray icons are drawn in system colours.
+- **Text size and scaling.** Fonts are scaled by the Windows "Text size" factor (`theme::text_scale`, 1.0 to 2.25) on top of per-monitor DPI; text wraps and the layout is measured, so nothing is clipped. The "Not now" button has a boundary of at least 3:1 (`button_edge`, unit-tested).
+- **Messages.** Errors say what happened and what to do next (plain language, English and Italian).
+- **Website.** WCAG 2.2 AA: real table headers (`th scope`), a keyboard-scrollable region for wide tables, skip link, no third-party requests.
+
+**Release checks** (before every release, on real hardware):
+
+- [ ] Keyboard only: every task done without the mouse, including the support popup.
+- [ ] Narrator and NVDA: every control announced with name, role and value.
+- [ ] Voice Access: controls reachable by their visible names, without "show numbers".
+- [ ] High contrast on (Aquatic and Desert at least): everything visible and usable, tray icons included.
+- [ ] Display scaling 200% and Windows text size 200%: nothing clipped or overlapping.
+- [ ] Accessibility Insights for Windows (FastPass and the tab-stops check) on the flyout and Settings; the website with a browser checker at 320 px and 400% zoom.
 
 ## 6. Architecture
 
@@ -260,7 +280,7 @@ The shell never forwards `WM_MOUSEWHEEL` to a tray icon's callback window.
 ## 10. Configuration and portability
 
 - **Config location**: `--config <path>`; else an existing `Nitor.ini` next to the exe; else an existing `%APPDATA%\Nitor\Nitor.ini`; else (neither exists) next to the exe if that folder is writable; else `%APPDATA%\Nitor\Nitor.ini`.
-- **Settings**: the "Settings" menu item and the flyout's gear open a graphical Settings window (`src/win/settings.rs`): a normal top-level window in the Windows 11 Settings style (Mica backdrop, grouped cards, light/dark, per-monitor DPI, scrolls when taller than the screen, with a Windows 11 style overlay scrollbar: the content keeps the full width, a thin line shows while scrolling and grows into a draggable thumb near the right edge, and it hides 1.5 s after the last scroll or hover; a click on the strip pages; always visible in high contrast or with Windows' "Always show scrollbars"; the hide timer runs only while it is shown). Sections: General (start with Windows, language, built-in display, update checks), Tray (icon style, wheel step, refresh on open), Monitors (per monitor: color, name, badge, show in tray, brightness limits, order), Advanced (DDC write interval; the paths of `Nitor.ini` and `Nitor.log`, each with an Open button). Changes apply immediately and are saved atomically; there is no OK/Cancel. `Nitor.ini` stays the source of truth for power users and holds the options without a screen (hotkeys, schedule); Nitor reloads it on Rescan.
+- **Settings**: the "Settings" menu item and the flyout's gear open a graphical Settings window (`src/win/settings.rs`): a normal top-level window in the Windows 11 Settings style (Mica backdrop, grouped cards, light/dark, per-monitor DPI, scrolls when taller than the screen, with a Windows 11 style overlay scrollbar: the content keeps the full width, a thin line shows while scrolling and grows into a draggable thumb near the right edge, and it hides 1.5 s after the last scroll or hover; a click on the strip pages; always visible in high contrast or with Windows' "Always show scrollbars"; the hide timer runs only while it is shown). Sections: General (start with Windows, language, built-in display, update checks), Tray (icon style, wheel step, refresh on open), Monitors (per monitor: color, name, badge, show in tray, brightness limits, order), Advanced (DDC write interval; the paths of `Nitor.ini` and `Nitor.log`, each with an Open button). Changes apply immediately and are saved atomically; there is no OK/Cancel. `Nitor.ini` stays the source of truth for power users and holds the options without a screen (such as the write interval) and the `[hotkeys]` and `[schedule]` sections, which are read and kept but not used yet (planned); Nitor reloads it on Rescan.
 - **Tray icon identity**: by `uID`, never GUID (GUID icons are bound to the exe path, which breaks portability).
 - **Autostart**: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, written only when enabled; the value is `"<exe>" --autostart`; a stale path is fixed on launch (the last exe run wins: if the old path no longer exists the balloon says Nitor was moved, if it still exists, e.g. the other edition, it says "Start with Windows now opens Nitor|Nitor Plus") and an older entry without the flag is upgraded silently. Started with `--autostart` (stripped before CLI parsing), the first scan waits 3 s (one-shot timer) because DDC/CI is often not ready at logon. After any probe, if a monitor with a DDC handle failed its first probe or none is controllable, re-scans follow after 5, 15, 30 and 60 s (one-shot timer, logged); they stop once every such monitor answers. Any other rescan (manual or system event) restarts the schedule.
 - **Single instance**: named mutex; a second launch forwards its arguments via `WM_COPYDATA` and exits.
@@ -277,9 +297,7 @@ The shell never forwards `WM_MOUSEWHEEL` to a tray icon's callback window.
 [general]
 tray_style = text          ; text | pill
 wheel_step = 5
-single_icon_mode = false
 refresh_on_open = true
-osd = false
 write_interval_ms = 80
 rescan_delay_ms = 2000
 autostart = true
@@ -302,6 +320,7 @@ badge = D
 link_min = 20              ; calibrated range used by "Link all"
 link_max = 80
 
+; Planned, not implemented: read and kept, but nothing acts on [hotkeys] or [schedule] yet.
 [hotkeys]
 Ctrl+Alt+PgUp   = all +10
 Ctrl+Alt+PgDn   = all -10
@@ -360,15 +379,16 @@ target := alias | name-substring | serial | #index | all | cursor
 |---|---|---|
 | **M1** | Core logic, DDC workers, numbered per-monitor tray icons with colors, wheel hook, right-click menu, single instance, config, autostart, CLI, CI + release pipeline | Usable daily driver |
 | **M2** | Fluent flyout: theming, DPI, color picker, calibrated link all; opt-in built-in laptop panel (WMI) | Visual parity with the spec |
-| **M3** | Hotkeys, OSD, config hot-reload, single-icon mode | ClickMonitorDDC replacement complete |
+| **M3** | Config hot-reload; hotkeys, OSD and single-icon mode (planned, not implemented) | ClickMonitorDDC replacement complete |
 | **M4** | Hardening: hot-plug, sleep, docks, 16 px legibility pass | Stable for 2 weeks of daily use |
-| **M5** *(optional)* | Schedule, multi-point calibration curves | — |
+| **M5** *(optional)* | Schedule (planned, not implemented), multi-point calibration curves | — |
 
 ---
 
 ## 15. Testing
 
 - **Unit tests** (any OS): CLI parser, value scaling, throttling, OKLCH contrast, config round-trip, hotkey parsing.
+- **Accessibility**: the release checks in §5 (Accessibility).
 - **Manual hardware matrix**: ≥3 monitor brands; HDMI, DisplayPort, USB-C, dock; 100/150/200% scaling; Windows 10 and 11; light, dark and accent taskbars; taskbar on each edge; Explorer restart, sleep/wake, hot-plug.
 
 ---
@@ -389,7 +409,7 @@ Only in the Plus build (`--features plus`); `[auto]` is parsed in both builds bu
 
 **Weather (opt-in).** `[auto] weather = true` (Settings, Automation; greyed out until a location is set) lowers the day level on cloudy days: `curve::with_clouds(cover, 0.3)`, i.e. up to 30 % dimmer under a fully overcast sky, never below the night level, so only the daytime part of the curve changes. Source: the Open-Meteo forecast API (`api.open-meteo.com/v1/forecast?...&hourly=cloud_cover&forecast_days=2&timezone=GMT`; the parser also accepts the older `cloudcover` key). Privacy: nothing is sent except the coordinates rounded to 1 decimal (about 10 km) and the usual `User-Agent: Nitor/<version>`; there is no request at all unless automation and weather are on and a location is set. Cadence: a background thread (shared `win::http`) fetches when enabled, then at most every 3 hours, and after a resume if due; a failure is retried after 30 minutes. There is no loop: the next fetch time is folded into the single `TIMER_AUTO` wake. The last good forecast is kept in memory only and is used for at most 36 h after it was fetched. Planning uses the cover of the current hour rounded down to 10 points, interpolation is only used for display; the next wake is the earlier of the curve's wake and the next hour boundary at which that bucket changes. Precedence: while the light sensor produces a level it replaces the solar curve and weather is ignored (the sensor already measures the real light). Each fetch logs one line (`weather: ok, cover now N%` or `weather: err: ...`); Settings shows the time and cover of the last update, or the error.
 
-**Color temperature (experimental).** `[auto] color_enabled` (independent of `enabled`; Settings, Automation) follows the same twilight curve with `day_kelvin` (default 6500) and `night_kelvin` (default 4000), sliders 2700-6500 K in 100 K steps. Planning reuses `plan::plan` with `min_delta` = 100 K, so the planner wakes only when the temperature will have moved by 100 K, at most every 60 s, on its own one-shot `TIMER_COLOR` (killed when color is off, paused, or no location is set; no polling). Pausing automation from the tray restores neutral (6500 K) at once and resuming applies the plan again; there is no per-monitor override for color.
+**Color temperature.** Only going below 4000 K is experimental (see Warm limit). `[auto] color_enabled` (independent of `enabled`; Settings, Automation) follows the same twilight curve with `day_kelvin` (default 6500) and `night_kelvin` (default 4000), sliders 2700-6500 K in 100 K steps. Planning reuses `plan::plan` with `min_delta` = 100 K, so the planner wakes only when the temperature will have moved by 100 K, at most every 60 s, on its own one-shot `TIMER_COLOR` (killed when color is off, paused, or no location is set; no polling). Pausing automation from the tray restores neutral (6500 K) at once and resuming applies the plan again; there is no per-monitor override for color.
 
 *Flyout slider (Plus).* Under the monitor rows, a "Color temperature" caption and one row: a warm sun glyph, a slider from 2700 K (warm, left; 4000 K unless `experimental_warm`) to 6500 K (neutral, right) in 50 K steps over an amber-to-white gradient track, and the value ("4500 K"). It is shown when at least one active monitor is not in HDR, and starts at the temperature the displays show now (planned or manual). Wheel is +-100 K, Shift+wheel +-50 K, arrows 50 K, PgUp/PgDn 500 K. While dragging, only gamma ramps follow (`ColorEngine::preview`); the final value is sent on release (or at once for wheel and keys) and goes through the normal path; DDC gains get it at once too (a user change is applied immediately, see the method list below). With automatic color on, the choice is a manual override of the color plan that ends like a brightness override (`override_mode`: next sunrise/sunset, or `override_minutes`; `drive::override_until`), after which the plan resumes; it lives in memory only. With automatic color off, the choice is the fixed temperature `[auto] manual_kelvin` (absent: neutral), saved, applied at startup and after a rescan; 6500 K clears it and writes the monitors' saved original gains. 
 
@@ -411,7 +431,7 @@ Only in the Plus build (`--features plus`); `[auto]` is parsed in both builds bu
 
 1. **Windows 10 and 11** are both supported (Windows 10 gets the simple visual fallback).
 2. **External monitors by default**; the built-in laptop panel is opt-in (`internal_display`, or the tray menu).
-3. **No hotkeys bound by default.**
+3. **No hotkeys bound by default** (hotkeys themselves are planned, not implemented).
 4. **English and Italian**, picked from the Windows UI language (`language = auto`), with a string table that makes adding languages easy.
 5. **GPL-3.0-or-later.**
 

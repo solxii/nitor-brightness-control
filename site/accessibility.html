@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accessibility · Nitor</title>
+  <meta name="description" content="How accessible Nitor is, what works and what does not yet.">
+  <link rel="icon" href="nitor.png" type="image/png">
+  <link rel="stylesheet" href="style.css">
+  <script src="menu.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="index.html">
+        <img src="nitor.png" alt="" width="32" height="32">
+        <span>Nitor</span>
+      </a>
+      <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+        <span class="visually-hidden">Menu</span>
+        <svg class="icon-open" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5h16M2 10h16M2 15h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <svg class="icon-close" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4l12 12M16 4L4 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <nav class="site-nav" id="site-nav" aria-label="Main">
+        <ul>
+          <li><a href="index.html">Nitor</a></li>
+          <li><a href="compare.html">Compare</a></li>
+          <li><a href="https://solxii.github.io/support.html">Support us</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-title" aria-labelledby="title">
+      <div class="wrap">
+        <p class="label">Accessibility</p>
+        <h1 id="title">Accessibility statement</h1>
+        <p class="lead">What works for you, and what does not yet. Last updated 2026-12-08, for version 0.6.0.</p>
+      </div>
+    </section>
+
+    <section class="section" aria-label="Statement">
+      <div class="wrap prose">
+        <h2>Scope</h2>
+        <p>Nitor and Nitor Plus 0.6.0 on Windows 10 (1809 and later) and Windows 11, and this website.</p>
+
+        <h2>Guidelines followed</h2>
+        <p>Nitor follows the <a href="https://solxii.github.io/principles.html">SOLXII accessibility guidelines</a>, based on WCAG 2.2 level AA and, for desktop software, the relevant parts of EN 301 549. We follow them voluntarily.</p>
+
+        <h2>Status</h2>
+        <p>Partially conforms. The gaps below are known and planned.</p>
+
+        <h2>What works</h2>
+        <ul>
+          <li><b>Keyboard:</b> every action works without a mouse, including the support popup (Tab, Enter or Space, Esc). The focused control has a visible ring.</li>
+          <li><b>Screen readers and voice control:</b> every control has a name, a role and its value, through UI Automation. Changes you did not cause are announced politely.</li>
+          <li><b>High contrast and text size:</b> Nitor uses the system colours, and follows display scaling and the Windows text size setting. Text wraps; nothing is cut off.</li>
+          <li><b>Language:</b> English and Italian. Errors say what happened and what to do next.</li>
+          <li><b>This website:</b> skip link, headings in order, real table headers, usable at 320 px width and 400% zoom, no third-party requests.</li>
+        </ul>
+
+        <h2>Known gaps and plan</h2>
+        <ul>
+          <li>Not yet tested with Narrator, NVDA or Voice Access on real hardware, or with Accessibility Insights. Plan: test before the next release and fix what turns up.</li>
+          <li>The colour picker has no custom-colour dialog. Type a hex value instead. No plan to add one.</li>
+          <li>English and Italian only. More languages when volunteers translate them.</li>
+          <li>The command line prints in English only. Plan: translate it with the interface.</li>
+        </ul>
+
+        <h2>How we checked</h2>
+        <p>On 2026-12-08 by code review and automated checks. Manual tests with assistive technology on real hardware are still missing.</p>
+
+        <h2>Feedback</h2>
+        <p>Found something that doesn't work for you? <a href="https://github.com/solxii/nitor-brightness-control/issues">Open an issue</a> or write to <a href="mailto:solxii.mission@proton.me">solxii.mission@proton.me</a>. We reply within 7 days.</p>
+        <p>The full statement, with a table of gaps, is in the <a href="https://github.com/solxii/nitor-brightness-control/blob/main/docs/ACCESSIBILITY-STATEMENT.md">repository</a> (<a href="https://github.com/solxii/nitor-brightness-control/blob/main/docs/DICHIARAZIONE-ACCESSIBILITA.md">italiano</a>).</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div>
+        <a class="endorse" href="https://solxii.github.io/">
+          <picture>
+            <source srcset="assets/wordmark-dark.svg" media="(prefers-color-scheme: dark)">
+            <img src="assets/wordmark-light.svg" alt="SOLXII website" width="104" height="28">
+          </picture>
+        </a>
+        <p class="motto">A SOLXII project · Parva sed diuturna</p>
+      </div>
+      <nav aria-label="Footer">
+        <ul>
+          <li><a href="index.html">Nitor</a></li>
+          <li><a href="compare.html">Compare</a></li>
+          <li><a href="https://solxii.github.io/support.html">Support us</a></li>
+          <li><a href="https://github.com/solxii/nitor-brightness-control">Source</a></li>
+          <li><a href="accessibility.html" aria-current="page">Accessibility</a></li>
+          <li><a href="https://solxii.github.io/principles.html">SOLXII principles</a></li>
+        </ul>
+      </nav>
+      <div class="small">
+        <p>No telemetry. The network is used only for update checks and the opt-in weather. This site uses no cookies and no tracking.</p>
+        <p><a href="https://github.com/solxii/nitor-brightness-control/blob/main/LICENSE">GPL-3.0-or-later</a></p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

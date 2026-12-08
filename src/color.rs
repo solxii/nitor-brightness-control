@@ -167,6 +167,17 @@ pub fn ensure_contrast(fg: Rgb, bg: Rgb, min_ratio: f32) -> Rgb {
     }
 }
 
+/// Contrast floors for what the tray icon and the flyout draw: small text (WCAG 1.4.3) and
+/// graphics such as control boundaries and icons (WCAG 1.4.11).
+pub const TEXT_CONTRAST: f32 = 4.5;
+pub const GRAPHIC_CONTRAST: f32 = 3.0;
+
+/// The faintest neutral that still has `GRAPHIC_CONTRAST` against `bg`: the unfilled part
+/// of a slider track.
+pub fn boundary_on(bg: Rgb) -> Rgb {
+    ensure_contrast(bg, bg, GRAPHIC_CONTRAST)
+}
+
 /// Black or white, whichever has more contrast on `bg` (for pill text).
 pub fn text_on(bg: Rgb) -> Rgb {
     if contrast_ratio(Rgb::WHITE, bg) >= contrast_ratio(Rgb::BLACK, bg) {
@@ -181,6 +192,31 @@ pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let t = t.clamp(0.0, 1.0);
     let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Rgb::new(f(a.r, b.r), f(a.g, b.g), f(a.b, b.b))
+}
+
+/// Greys of the Settings window and the map picker, kept here so their contrast is tested
+/// on every platform (WCAG 1.4.11: control boundaries need 3:1 against what they sit on).
+pub mod ui {
+    use super::Rgb;
+
+    /// Window background without Mica, light and dark.
+    pub const LIGHT_PAGE: Rgb = Rgb::new(0xF3, 0xF3, 0xF3);
+    pub const DARK_PAGE: Rgb = Rgb::new(0x20, 0x20, 0x20);
+    /// Card fill without Mica; over Mica the light card is white at `LIGHT_CARD_ALPHA`
+    /// and the dark one white at 5 %, which blends to `DARK_CARD` on `DARK_PAGE`.
+    pub const LIGHT_CARD: Rgb = Rgb::WHITE;
+    pub const LIGHT_CARD_ALPHA: f32 = 0.7;
+    pub const DARK_CARD: Rgb = Rgb::new(0x2B, 0x2B, 0x2B);
+    /// Text field fill, and the slider thumb (the thumb carries a coloured dot instead).
+    pub const LIGHT_FIELD: Rgb = Rgb::WHITE;
+    pub const DARK_FIELD: Rgb = Rgb::new(0x34, 0x34, 0x34);
+    pub const DARK_THUMB: Rgb = Rgb::new(0x45, 0x45, 0x45);
+    pub const LIGHT_TEXT: Rgb = Rgb::new(0x1B, 0x1B, 0x1B);
+    /// Opaque boundary of text fields, buttons, segmented groups, switches and the
+    /// unfilled slider track (one grey that passes on both themes).
+    pub const EDGE: Rgb = Rgb::new(0x86, 0x86, 0x86);
+    /// Opacity of captions and hints (1.4.3 needs 4.5:1 for them).
+    pub const CAPTION_ALPHA: f32 = 0.65;
 }
 
 #[cfg(test)]
@@ -258,11 +294,75 @@ mod tests {
     }
 
     #[test]
+    fn boundary_is_visible_but_faint() {
+        for bg in [
+            DARK,
+            LIGHT,
+            Rgb::new(0xF9, 0xF9, 0xF9),
+            Rgb::new(0x2C, 0x2C, 0x2C),
+        ] {
+            let r = contrast_ratio(boundary_on(bg), bg);
+            assert!(
+                (GRAPHIC_CONTRAST..GRAPHIC_CONTRAST + 0.2).contains(&r),
+                "{r}"
+            );
+        }
+    }
+
+    #[test]
+    fn tray_floors_hold_on_every_taskbar() {
+        let taskbars = [
+            DARK,
+            LIGHT,
+            Rgb::new(0x10, 0x10, 0x10),
+            Rgb::new(0xEE, 0xEE, 0xEE),
+            mix(Rgb::new(0x00, 0x78, 0xD4), Rgb::BLACK, 0.4),
+        ];
+        for bg in taskbars {
+            for c in PALETTE {
+                let digits = ensure_contrast(c, bg, TEXT_CONTRAST);
+                assert!(contrast_ratio(digits, bg) >= TEXT_CONTRAST);
+                let pill = ensure_contrast(c, bg, GRAPHIC_CONTRAST);
+                assert!(contrast_ratio(pill, bg) >= GRAPHIC_CONTRAST);
+                // Black or white on the pill always reads as small text.
+                assert!(contrast_ratio(text_on(pill), pill) >= TEXT_CONTRAST);
+            }
+        }
+    }
+
+    #[test]
     fn text_and_mix() {
         assert_eq!(text_on(Rgb::BLACK), Rgb::WHITE);
         assert_eq!(text_on(Rgb::WHITE), Rgb::BLACK);
         assert_eq!(mix(Rgb::BLACK, Rgb::WHITE, 0.0), Rgb::BLACK);
         assert_eq!(mix(Rgb::BLACK, Rgb::WHITE, 1.0), Rgb::WHITE);
         assert_eq!(mix(Rgb::BLACK, Rgb::WHITE, 0.5), Rgb::new(128, 128, 128));
+    }
+
+    #[test]
+    fn settings_control_edges_have_3_to_1() {
+        use ui::*;
+        let light_card_on_mica = mix(LIGHT_CARD, LIGHT_PAGE, 1.0 - LIGHT_CARD_ALPHA);
+        for (edge_on, name) in [
+            (LIGHT_PAGE, "light page"),
+            (light_card_on_mica, "light card"),
+            (LIGHT_CARD, "light opaque card"),
+            (LIGHT_FIELD, "light field"),
+            (DARK_PAGE, "dark page"),
+            (DARK_CARD, "dark card"),
+            (DARK_FIELD, "dark field"),
+        ] {
+            let ratio = contrast_ratio(EDGE, edge_on);
+            assert!(ratio >= 3.0, "edge on {name}: {ratio}");
+        }
+    }
+
+    #[test]
+    fn settings_captions_have_4_5_to_1() {
+        use ui::*;
+        let light = mix(LIGHT_TEXT, LIGHT_PAGE, 1.0 - CAPTION_ALPHA);
+        assert!(contrast_ratio(light, LIGHT_PAGE) >= 4.5);
+        let dark = mix(Rgb::WHITE, DARK_FIELD, 1.0 - CAPTION_ALPHA);
+        assert!(contrast_ratio(dark, DARK_FIELD) >= 4.5);
     }
 }

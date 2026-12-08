@@ -29,6 +29,7 @@ It's a single portable `.exe` that sits in the notification area with **one tray
 
 - Monitors without DDC/CI can't be controlled: Nitor sets the monitor's own brightness, never a software dimming layer (see [Monitors that don't respond](#monitors-that-dont-respond)).
 - No macOS or Linux version, and no Windows before 10 (1809).
+- No global hotkeys and no time schedule yet: they are planned, and the `[hotkeys]` and `[schedule]` sections of `Nitor.ini` are read but not used.
 - No automation in Nitor: following the sun, the light sensor and color temperature are in Nitor Plus.
 - Color temperature skips displays in HDR, and gamma ramps stop at 4000 K unless you allow a one-time system change (see [Undoing changes](#undoing-changes)).
 - The exe isn't code-signed yet.
@@ -61,7 +62,7 @@ Both editions are free. Plus means more features, not a paid tier: nothing is be
 
 Set your location (or let Windows provide it) and the day and night brightness in **Settings → Automation**, and Nitor follows the sun: dim at night, bright by day, changing gradually around dawn and dusk, each monitor within its own linked range. If the PC has an ambient light sensor, Nitor can follow the room's light instead. If you change a monitor by hand, automation leaves it alone until the next sunrise or sunset (or for a set number of minutes); **Pause automation for 1 hour** in the tray menu stops it temporarily. Nitor stays idle in between: it sleeps until the next change is due and does nothing else. Optionally (off by default) Nitor can dim the day level a little on cloudy days, using the cloud-cover forecast from Open-Meteo: it sends only your approximate location (rounded to about 10 km), at most every 3 hours; the light sensor, when used, takes precedence. On a laptop, turn off Windows' own "Change brightness automatically when lighting changes" so the two don't compete. 
 
-**Color temperature (experimental).** Turn on *Automatic color temperature* in **Settings → Automation** and set a day and a night temperature (2700 to 6500 K); Nitor warms the screen after sunset on the same schedule, waking only when the color has moved by about 100 K. By default it uses a gamma ramp (software), which always works and never touches the monitor. Per monitor you can choose **Hardware** in the Color card to use the monitor's own RGB gains over DDC/CI instead; most monitors apply them only in their User/Custom color mode, and if the monitor ignores the change Nitor notices, puts the gains back and uses Software (Nitor saves the monitor's original values in `Nitor.ini` the first time you use Hardware and puts exactly those back when you return to 6500 K, turn it off, pause, switch method, or exit; your own changes apply immediately, while the automatic schedule writes at most every 5 minutes to spare the monitor's memory; if a write fails, the originals go straight back. **Restore monitor colors** under the Hardware choice writes them back and switches the monitor to Software). The built-in display always uses gamma. Windows limits gamma ramps to 4000 K; going warmer needs *Allow warmer than 4000 K (experimental)*, a one-time registry change that asks for administrator rights (you may need to sign out and in). Displays in HDR are skipped. If Windows' own Night Light is on, Nitor shows a hint, since both would tint the screen. **Pause automation for 1 hour** restores neutral color until you resume.
+**Color temperature.** Turn on *Automatic color temperature* in **Settings → Automation** and set a day and a night temperature (2700 to 6500 K); Nitor warms the screen after sunset on the same schedule, waking only when the color has moved by about 100 K. By default it uses a gamma ramp (software), which always works and never touches the monitor. Per monitor you can choose **Hardware** in the Color card to use the monitor's own RGB gains over DDC/CI instead; most monitors apply them only in their User/Custom color mode, and if the monitor ignores the change Nitor notices, puts the gains back and uses Software (Nitor saves the monitor's original values in `Nitor.ini` the first time you use Hardware and puts exactly those back when you return to 6500 K, turn it off, pause, switch method, or exit; your own changes apply immediately, while the automatic schedule writes at most every 5 minutes to spare the monitor's memory; if a write fails, the originals go straight back. **Restore monitor colors** under the Hardware choice writes them back and switches the monitor to Software). The built-in display always uses gamma. Windows limits gamma ramps to 4000 K; going warmer needs *Allow warmer than 4000 K (experimental)*, a one-time registry change that asks for administrator rights (you may need to sign out and in). Only that part, below 4000 K, is experimental. Displays in HDR are skipped. If Windows' own Night Light is on, Nitor shows a hint, since both would tint the screen. **Pause automation for 1 hour** restores neutral color until you resume.
 
 **Color slider in the flyout.** Nitor Plus adds a row under the monitors with a slider from 2700 K (warm; 4000 K unless the experimental warm option is on) to 6500 K (neutral) that shows the current color temperature. With automatic color on, moving it holds the automation off like a manual brightness change (until the next sunrise or sunset, or for the set minutes) and then it resumes; with it off, the slider sets a fixed temperature that Nitor keeps and re-applies at start (6500 K goes back to neutral). While you drag, only the screen's gamma follows; monitors that use DDC/CI get the final value as soon as you let go.
 
@@ -103,7 +104,7 @@ If both editions are installed, **Start with Windows** follows whichever you ran
 
 **Settings** in the tray menu (or the gear in the flyout) opens a window with everything you can change: start with Windows, language, update checks, tray icon style and wheel step, and per monitor the color, name, badge, whether it shows in the tray, its brightness limits and its position in the tray. Changes apply immediately.
 
-For power users everything is also in `Nitor.ini`, next to the exe when that folder is writable, otherwise in `%APPDATA%\Nitor\`; **Open config file** in the Settings window opens it. It also holds the options without a screen (hotkeys, schedule). Nitor reads it again on **Rescan monitors**. See [`docs/SPEC.md` §10](docs/SPEC.md#10-configuration-and-portability) for all options.
+For power users everything is also in `Nitor.ini`, next to the exe when that folder is writable, otherwise in `%APPDATA%\Nitor\`; **Open config file** in the Settings window opens it. It also holds the options without a screen, such as the write interval. Nitor reads it again on **Rescan monitors**. See [`docs/SPEC.md` §10](docs/SPEC.md#10-configuration-and-portability) for all options.
 
 ## Updates
 
@@ -146,15 +147,43 @@ Nitor talks to monitors over DDC/CI. If a monitor doesn't get an icon or shows "
 
 ## Accessibility
 
-Nitor follows the [SOLXII accessibility requirements](https://solxii.github.io/principles) (keyboard, screen readers, voice control, contrast).
+Nitor follows the SOLXII accessibility guidelines, which are based on WCAG 2.2 AA and, for desktop software, the relevant parts of EN 301 549. It does so voluntarily. The [accessibility statement](docs/ACCESSIBILITY-STATEMENT.md) ([italiano](docs/DICHIARAZIONE-ACCESSIBILITA.md)) says what is covered and what is not; it is also on the [website](https://solxii.github.io/nitor-brightness-control/accessibility.html).
 
-- **Keyboard:** everything works without a mouse. Tray icons and menu: Win+B, arrows, Enter, the menu key. Flyout and Settings: Tab and Shift+Tab move between controls, arrows change sliders and choices (Page Up/Down and Home/End for bigger steps), Space or Enter activates, Esc closes. The focused control has a visible ring.
-- **Screen readers and voice control:** the flyout, Settings and the support popup expose every control through UI Automation, with its name, role and value, so Narrator, NVDA and Voice Access can read and use them. Each tray icon's tooltip says the monitor and its brightness.
-- **High contrast:** Nitor switches to the system colors.
-- **Support popup:** it never takes the focus and closes by itself after a minute; screen readers announce it. Everything in it is also in Settings (the Ko-fi button and the reminders switch).
-- **Command line:** `Nitor.exe b 50` and the other commands above are another way to do everything.
+**What works**
 
-Found something that doesn't work with your setup? Please open an issue.
+- **Keyboard:** every action can be done without a mouse (table below). The focused control has a visible 2 px ring.
+- **Screen readers and voice control:** the flyout, Settings, the map picker and the support popup expose each control through UI Automation with its name, role and value, so Narrator, NVDA and Voice Access can read and use them. Sliders say their value with units ("Brightness, Dell U2720Q, 65 percent"; colour temperature in kelvin). Changes you did not cause, such as an available update or the support reminder, are announced politely. Each tray icon's tooltip says the monitor and its brightness.
+- **Map picker:** the location map can be used with the keyboard and is exposed to UI Automation; you can also type a place name instead.
+- **Support popup:** it opens without taking the focus, unless a screen reader is running (then it opens focused). Click it, or use a screen reader, and the keyboard works. Its countdown (one minute) pauses while it has focus or the pointer is over it. Everything in it is also in Settings.
+- **High contrast:** the flyout, Settings, the support popup and the tray icons use the system colours.
+- **Windows text size and scaling:** the flyout, Settings and the support popup follow **Settings → Accessibility → Text size** and display scaling; text wraps instead of being cut off.
+- **Command line:** `Nitor.exe b 50` and the other commands above do the same things without the interface.
+
+**Keyboard**
+
+| Where | Keys | Result |
+|---|---|---|
+| Tray | Win+B, arrows, Enter | Select a Nitor icon and open its flyout |
+| Tray | Menu key or Shift+F10 | Open the tray menu |
+| Flyout, Settings | Tab, Shift+Tab | Move between controls |
+| Sliders | Left/Right or Up/Down | Change by 1 step |
+| Sliders | Page Up, Page Down | Change by 10 |
+| Sliders | Home, End | Minimum, maximum |
+| Buttons, switches, choices | Space or Enter | Activate |
+| Flyout, Settings, map picker | Esc | Close |
+| Support popup | Tab, Shift+Tab | Check box, "Not now", "Support on Ko-fi" |
+| Support popup | Enter or Space | Activate the focused control |
+| Support popup | Esc | "Not now" |
+
+**Known gaps**
+
+- Checked only by code review and automated checks so far. Not yet tested with Narrator, NVDA or Voice Access on real hardware, nor with Accessibility Insights. Plan: do this before the next release and fix what turns up.
+- The colour picker has no custom-colour dialog; type a hex value (`#RRGGBB`) instead. No plan to add a dialog.
+- English and Italian only; the interface and the accessible names follow the Windows language. More languages if volunteers translate them.
+- The command line prints in English only. Plan: translate it with the interface.
+- The Ko-fi button opens a web page, which is outside Nitor's control.
+
+Found something that doesn't work with your setup? Please [open an issue](https://github.com/solxii/nitor-brightness-control/issues) or write to solxii.mission@proton.me.
 
 ## Building from source
 

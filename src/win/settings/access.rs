@@ -192,6 +192,16 @@ impl State {
         }
     }
 
+    /// The unit a slider's value is spoken in.
+    fn unit(&self, stop: Stop) -> &'static str {
+        match stop {
+            Stop::Ctl(Ctl::Slider(Slide::Interval)) => "ms",
+            #[cfg(feature = "plus")]
+            Stop::Ctl(Ctl::Auto(automation::AutoCtl::Color(_))) => "K",
+            _ => "%",
+        }
+    }
+
     /// Move a slider to `value` the way a drag to that spot would.
     fn set_value(&mut self, layout: &Layout, stop: Stop, value: f64) -> Option<Action> {
         let r = self.range(stop)?;
@@ -473,21 +483,26 @@ impl State {
         if let Some(range) = self.range(stop) {
             let frac = ((range.value - range.min) / (range.max - range.min)) as f32;
             let x = x_at(r, s, frac.clamp(0.0, 1.0));
-            cv.ring(x, r.cy(), (THUMB_R + 4.0) * s, width, accent, 1.0);
+            // 2 px ring, 2 px outside the thumb.
+            cv.ring(x, r.cy(), (THUMB_R + 3.0) * s, width, accent, 1.0);
             return;
         }
         match stop {
-            Stop::Ctl(Ctl::Swatch(..) | Ctl::Button(Btn::Color(_))) => {
-                let radius = (r.r - r.l).min(r.b - r.t) / 2.0;
-                cv.ring(r.cx(), r.cy(), radius, width, accent, 1.0);
+            // Dots: 2 px outside their selection ring (which sits 2 px off the dot).
+            Stop::Ctl(Ctl::Swatch(..)) => {
+                cv.ring(r.cx(), r.cy(), (SWATCH_R + 6.0) * s, width, accent, 1.0)
             }
+            Stop::Ctl(Ctl::Button(Btn::Color(_))) => {
+                cv.ring(r.cx(), r.cy(), (MON_DOT_R + 6.0) * s, width, accent, 1.0);
+            }
+            // Everything else: the box, with the ring 2 px outside it (its center 3 px out).
             Stop::Ctl(c) if self.role(c) == Role::CheckBox => {
-                let o = r.inset(-4.0 * s);
+                let o = r.inset(-3.0 * s);
                 cv.outline(o, (o.b - o.t) / 2.0, width, accent);
             }
             _ => {
-                let o = r.inset(-4.0 * s);
-                cv.outline(o, (RADIUS + 4.0) * s, width, accent);
+                let o = r.inset(-3.0 * s);
+                cv.outline(o, (RADIUS + 3.0) * s, width, accent);
             }
         }
     }
@@ -499,8 +514,8 @@ impl State {
         let cy = r.cy();
         layout.nodes.iter().find_map(|n| match n {
             Node::Label {
-                title, sub, rect, ..
-            } if rect.t <= cy && cy <= rect.b => Some((title.as_str(), sub.as_deref())),
+                title, sub, band, ..
+            } if band.0 <= cy && cy <= band.1 => Some((title.as_str(), sub.as_deref())),
             _ => None,
         })
     }
@@ -518,21 +533,7 @@ impl State {
             Stop::Ctl(Ctl::Swatch(_, k)) => {
                 Some(tr_with(lang, Key::A11ySwatch, &(k + 1).to_string()))
             }
-            Stop::Ctl(Ctl::Button(b)) => Some(
-                tr(
-                    lang,
-                    match b {
-                        Btn::CheckNow => Key::BtnCheckNow,
-                        Btn::Install => Key::BtnInstall,
-                        Btn::Kofi => Key::BtnKofi,
-                        Btn::Color(_) => Key::A11yColor,
-                        Btn::Up(_) => Key::A11yMoveUp,
-                        Btn::Down(_) => Key::A11yMoveDown,
-                        Btn::OpenConfig | Btn::OpenLog => Key::BtnOpen,
-                    },
-                )
-                .to_string(),
-            ),
+            Stop::Ctl(Ctl::Button(b)) => Some(tr(lang, btn_key(b)).to_string()),
             Stop::Handle(_, h) => Some(format!(
                 "{}, {}",
                 title.clone().unwrap_or_default(),
@@ -605,7 +606,7 @@ impl State {
                 el.selected = st.selected(c);
             }
             if let Some(range) = st.range(stop) {
-                el.range = range;
+                el = el.with_range(range, st.unit(stop));
             }
             items.push((r, el));
         };
@@ -621,22 +622,28 @@ impl State {
         }
         // Text: headings, notes, and rows without a control (version line, monitor
         // state, current location).
-        let has_ctl = |cy: f32| {
+        let has_ctl = |band: (f32, f32)| {
             layout.nodes.iter().any(|n| match n {
-                Node::Ctl(_, r) | Node::Field { rect: r, .. } => r.t <= cy && cy <= r.b,
+                Node::Ctl(_, r) | Node::Field { rect: r, .. } => {
+                    band.0 <= r.cy() && r.cy() <= band.1
+                }
                 _ => false,
             })
         };
         for (k, node) in layout.nodes.iter().enumerate() {
-            let (text, r) = match node {
-                Node::Heading(key, r) => (tr(lang, *key).to_string(), *r),
+            let (text, r, heading) = match node {
+                Node::Heading(key, r) => (tr(lang, *key).to_string(), *r, true),
                 #[cfg(feature = "plus")]
-                Node::Note(text, r) => (text.clone(), *r),
+                Node::Note(text, r) => (text.clone(), *r, false),
                 Node::Label {
-                    title, sub, rect, ..
-                } if !has_ctl(rect.cy()) => {
+                    title,
+                    sub,
+                    rect,
+                    band,
+                    ..
+                } if !has_ctl(*band) => {
                     let value = layout.nodes.iter().find_map(|n| match n {
-                        Node::Value(v, r) if r.t <= rect.cy() && rect.cy() <= r.b => Some(v),
+                        Node::Value(v, r) if band.0 <= r.cy() && r.cy() <= band.1 => Some(v),
                         _ => None,
                     });
                     let text = [Some(title), sub.as_ref(), value]
@@ -645,12 +652,14 @@ impl State {
                         .cloned()
                         .collect::<Vec<_>>()
                         .join(", ");
-                    (text, *rect)
+                    (text, *rect, false)
                 }
                 _ => continue,
             };
             let id = uia::id_of(&format!("text {k} {text}"));
-            items.push((r, Element::new(id, Role::Text, text, self.client_rect(r))));
+            let mut el = Element::new(id, Role::Text, text, self.client_rect(r));
+            el.heading = heading;
+            items.push((r, el));
         }
         items.sort_by_key(|(r, _)| order(*r));
         items.into_iter().map(|(_, e)| e).collect()
