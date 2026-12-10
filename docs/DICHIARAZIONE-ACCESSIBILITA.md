@@ -41,6 +41,6 @@ Vicini, ma non ancora del tutto. Le lacune sotto sono note e pianificate; la pri
 
 ## Feedback
 
-Qualcosa non funziona per voi? Aprite una segnalazione su <https://github.com/solxii/nitor-brightness-control/issues> oppure scrivete a solxii.mission@proton.me. Rispondiamo entro 7 giorni e seguiamo ogni segnalazione fino a quando è risolta o spiegata.
+Qualcosa non funziona per voi? Aprite una segnalazione su <https://github.com/solxii/nitor-brightness-control/issues> oppure scrivete a solxii.mission@proton.me. Leggiamo ogni segnalazione, e i vostri suggerimenti guidano i prossimi miglioramenti.
 
 *Ultimo aggiornamento: 2026-12-08*
