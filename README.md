@@ -147,7 +147,7 @@ Nitor talks to monitors over DDC/CI. If a monitor doesn't get an icon or shows "
 
 ## Accessibility
 
-Nitor follows the SOLXII accessibility guidelines, which are based on WCAG 2.2 AA and, for desktop software, the relevant parts of EN 301 549. It does so voluntarily. The [accessibility statement](docs/ACCESSIBILITY-STATEMENT.md) ([italiano](docs/DICHIARAZIONE-ACCESSIBILITA.md)) says what is covered and what is not; it is also on the [website](https://solxii.github.io/nitor-brightness-control/accessibility.html).
+Nitor aims to be accessible to everyone. It is inspired by the SOLXII accessibility guidelines, which draw on WCAG 2.2 AA and, for desktop software, the relevant parts of EN 301 549; feedback on what gets in your way is welcome. The [accessibility statement](docs/ACCESSIBILITY-STATEMENT.md) ([italiano](docs/DICHIARAZIONE-ACCESSIBILITA.md)) says what is covered and what is not; it is also on the [website](https://solxii.github.io/nitor-brightness-control/accessibility.html).
 
 **What works**
 
