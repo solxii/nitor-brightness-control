@@ -147,7 +147,7 @@ Nitor talks to monitors over DDC/CI. If a monitor doesn't get an icon or shows "
 
 ## Accessibility
 
-Nitor aims to be accessible to everyone. It is inspired by the SOLXII accessibility guidelines, which draw on WCAG 2.2 AA and, for desktop software, the relevant parts of EN 301 549; feedback on what gets in your way is welcome. The [accessibility statement](docs/ACCESSIBILITY-STATEMENT.md) ([italiano](docs/DICHIARAZIONE-ACCESSIBILITA.md)) says what is covered and what is not; it is also on the [website](https://solxii.github.io/nitor-brightness-control/accessibility.html).
+Nitor aims to be accessible to everyone. It is inspired by the SOLXII accessibility guidelines, which draw on WCAG 2.2 AA and, for desktop software, the relevant parts of EN 301 549; feedback on what gets in your way is welcome. What has been checked, and what hasn't yet, is in [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md).
 
 **What works**
 
@@ -175,12 +175,12 @@ Nitor aims to be accessible to everyone. It is inspired by the SOLXII accessibil
 | Support popup | Enter or Space | Activate the focused control |
 | Support popup | Esc | "Not now" |
 
-**Known gaps**
+**Known limitations**
 
-- Checked only by code review and automated checks so far. Not yet tested with Narrator, NVDA or Voice Access on real hardware, nor with Accessibility Insights. Plan: do this before the next release and fix what turns up.
-- The colour picker has no custom-colour dialog; type a hex value (`#RRGGBB`) instead. No plan to add a dialog.
-- English and Italian only; the interface and the accessible names follow the Windows language. More languages if volunteers translate them.
-- The command line prints in English only. Plan: translate it with the interface.
+- Checked so far by code review and automated checks only, not yet with Narrator, NVDA or Voice Access on real hardware.
+- The colour picker has no custom-colour dialog; type a hex value (`#RRGGBB`) instead.
+- English and Italian only; the interface and the accessible names follow the Windows language. More languages are welcome if volunteers translate them.
+- The command line prints in English only.
 - The Ko-fi button opens a web page, which is outside Nitor's control.
 
 Found something that doesn't work with your setup? Please [open an issue](https://github.com/solxii/nitor-brightness-control/issues) or write to solxii.mission@proton.me.
