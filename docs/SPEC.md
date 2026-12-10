@@ -118,6 +118,8 @@ The wheel step is fixed by Nitor's setting, independent of the Windows "lines pe
 - **Freshness**: on open, values are refreshed from the monitors (configurable).
 
 ### 4.5 Hotkeys (P1): planned, not implemented
+Tracked in [#21](https://github.com/solxii/nitor-brightness-control/issues/21).
+
 Nitor reads the `[hotkeys]` section of `Nitor.ini` and keeps it when it saves, but nothing registers or acts on it yet; the product decision is pending. The intended design:
 
 - Global hotkeys bind a **target** (alias, `all`, `cursor`) to an **action** (`+n`, `-n`, `set n`, `toggle a/b`).
@@ -125,6 +127,8 @@ Nitor reads the `[hotkeys]` section of `Nitor.ini` and keeps it when it saves, b
 - A hotkey that can't be registered produces a non-modal notification naming the conflict.
 
 ### 4.6 OSD (P1): planned, not implemented
+Tracked in [#21](https://github.com/solxii/nitor-brightness-control/issues/21).
+
 No toast exists yet and Nitor writes no `osd` option; unknown legacy keys such as `osd` and `single_icon_mode` are ignored when read. The intended design:
 
 - When a hotkey or CLI changes brightness while the flyout is closed, a small toast confirms it in the monitor's color.
@@ -134,7 +138,9 @@ No toast exists yet and Nitor writes no `osd` option; unknown legacy keys such a
 - "Link all" adds a master slider (0–100) moving all monitors together.
 - Per-monitor calibration range: the master value maps linearly into `link_min..=link_max`, so panels of different brightness can be matched (e.g. Dell 20–80, LG 0–100). While linked, each monitor's slider shows two handles to calibrate its range. The per-monitor `min`/`max` clamp still applies afterwards.
 
-### 4.8 Schedule (P2)
+### 4.8 Schedule (P2): planned, not implemented
+Tracked in [#22](https://github.com/solxii/nitor-brightness-control/issues/22). Nitor reads and keeps the `[schedule]` section but nothing acts on it yet. The intended design:
+
 - ClickMonitorDDC semantics: each rule fires once per day, e.g. `07:00 all b 30`.
 - On startup or resume, the most recent rule whose time has passed is applied.
 - Manual changes are never overridden until the next rule fires.

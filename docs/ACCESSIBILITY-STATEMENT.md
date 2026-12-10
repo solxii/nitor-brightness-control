@@ -41,6 +41,6 @@ Close, but not there yet. The gaps below are known and planned; the main one is 
 
 ## Feedback
 
-Found something that doesn't work for you? Open an issue at <https://github.com/solxii/nitor-brightness-control/issues> or write to solxii.mission@proton.me. We reply within 7 days and track every report until it is fixed or explained.
+Found something that doesn't work for you? Open an issue at <https://github.com/solxii/nitor-brightness-control/issues> or write to solxii.mission@proton.me. We read every report, and your feedback shapes what we improve next.
 
 *Last updated: 2026-12-08*

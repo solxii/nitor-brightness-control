@@ -29,7 +29,7 @@ It's a single portable `.exe` that sits in the notification area with **one tray
 
 - Monitors without DDC/CI can't be controlled: Nitor sets the monitor's own brightness, never a software dimming layer (see [Monitors that don't respond](#monitors-that-dont-respond)).
 - No macOS or Linux version, and no Windows before 10 (1809).
-- No global hotkeys and no time schedule yet: they are planned, and the `[hotkeys]` and `[schedule]` sections of `Nitor.ini` are read but not used.
+- No global hotkeys and no time schedule yet: they are planned ([#21](https://github.com/solxii/nitor-brightness-control/issues/21), [#22](https://github.com/solxii/nitor-brightness-control/issues/22)), and the `[hotkeys]` and `[schedule]` sections of `Nitor.ini` are read but not used.
 - No automation in Nitor: following the sun, the light sensor and color temperature are in Nitor Plus.
 - Color temperature skips displays in HDR, and gamma ramps stop at 4000 K unless you allow a one-time system change (see [Undoing changes](#undoing-changes)).
 - The exe isn't code-signed yet.
