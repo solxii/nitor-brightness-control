@@ -42,30 +42,35 @@
       </div>
     </section>
 
-    <section class="section" aria-label="Feature comparison">
+    <section class="section">
       <div class="wrap">
-        <div class="table-wrap">
+        <div class="table-wrap" role="region" aria-label="Feature comparison table, scrolls sideways on narrow screens" tabindex="0">
           <table>
+            <caption class="visually-hidden">Features of Nitor and Nitor Plus</caption>
             <thead><tr><th scope="col">Feature</th><th scope="col" class="c">Nitor</th><th scope="col" class="c">Nitor Plus</th></tr></thead>
             <tbody>
-              <tr class="group"><td colspan="3"><span>Control</span></td></tr>
-              <tr><td>Brightness at a glance<small>A tray icon per monitor with its live brightness</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Scroll to adjust<small>Hover an icon and scroll</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>One panel for all screens<small>A slider per monitor, in that monitor’s color</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Matched screens<small>Link all monitors to one calibrated slider</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Laptop screen too<small>Optional control of the built-in display</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Keyboard and command line<small>Script it: <code>Nitor.exe Dell b +10</code></small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr class="group"><td colspan="3"><span>Automation</span></td></tr>
-              <tr><td>Follows the sun<small>Brightness follows daylight at your location</small></td><td class="c no">No</td><td class="c">Yes</td></tr>
-              <tr><td>Reads the room<small>Uses the laptop’s ambient light sensor</small></td><td class="c no">No</td><td class="c">Yes</td></tr>
-              <tr><td>Warm evenings<small>Color temperature by software or by the monitor itself</small></td><td class="c no">No</td><td class="c">Yes</td></tr>
-              <tr><td>Cloudy-day aware<small>Dims slightly on overcast days (opt-in)</small></td><td class="c no">No</td><td class="c">Yes</td></tr>
-              <tr class="group"><td colspan="3"><span>Everyday</span></td></tr>
-              <tr><td>Starts with Windows<small>Silently in the tray</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Always up to date<small>Updates itself in place, on your click</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Featherweight<small>Single portable exe, about 0% CPU when idle</small></td><td class="c">0.7 MB</td><td class="c">0.8 MB</td></tr>
-              <tr><td>Private by design<small>No account, no tracking, no telemetry</small></td><td class="c">Yes</td><td class="c">Yes</td></tr>
-              <tr><td>Price<small>Both editions, every feature</small></td><td class="c">Free</td><td class="c">Free</td></tr>
+              <tr class="group"><th scope="rowgroup" colspan="3"><span>Control</span></th></tr>
+              <tr><th scope="row">Brightness at a glance<small>A tray icon per monitor with its live brightness</small></th><td class="c">Yes</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">Scroll to adjust<small>Hover an icon and scroll</small></th><td class="c">Yes</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">One panel for all screens<small>A slider per monitor, in that monitor’s color</small></th><td class="c">Yes</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">Matched screens<small>Link all monitors to one calibrated slider</small></th><td class="c">Yes</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">Laptop screen too<small>Optional control of the built-in display</small></th><td class="c">Yes</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">Keyboard and command line<small>Script it: <code>Nitor.exe Dell b +10</code></small></th><td class="c">Yes</td><td class="c">Yes</td></tr>
+            </tbody>
+            <tbody>
+              <tr class="group"><th scope="rowgroup" colspan="3"><span>Automation</span></th></tr>
+              <tr><th scope="row">Follows the sun<small>Brightness follows daylight at your location</small></th><td class="c no">No</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">Reads the room<small>Uses the laptop’s ambient light sensor</small></th><td class="c no">No</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">Warm evenings<small>Color temperature by software or by the monitor itself</small></th><td class="c no">No</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">Cloudy-day aware<small>Dims slightly on overcast days (opt-in)</small></th><td class="c no">No</td><td class="c">Yes</td></tr>
+            </tbody>
+            <tbody>
+              <tr class="group"><th scope="rowgroup" colspan="3"><span>Everyday</span></th></tr>
+              <tr><th scope="row">Starts with Windows<small>Silently in the tray</small></th><td class="c">Yes</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">Always up to date<small>Updates itself in place, on your click</small></th><td class="c">Yes</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">Featherweight<small>Single portable exe, about 0% CPU when idle</small></th><td class="c">0.7 MB</td><td class="c">0.8 MB</td></tr>
+              <tr><th scope="row">Private by design<small>No account, no tracking, no telemetry</small></th><td class="c">Yes</td><td class="c">Yes</td></tr>
+              <tr><th scope="row">Price<small>Both editions, every feature</small></th><td class="c">Free</td><td class="c">Free</td></tr>
             </tbody>
           </table>
         </div>
@@ -91,6 +96,7 @@
           <li><a href="compare.html" aria-current="page">Compare</a></li>
           <li><a href="https://solxii.github.io/support.html">Support us</a></li>
           <li><a href="https://github.com/solxii/nitor-brightness-control">Source</a></li>
+          <li><a href="accessibility.html">Accessibility</a></li>
           <li><a href="https://solxii.github.io/principles.html">SOLXII principles</a></li>
         </ul>
       </nav>

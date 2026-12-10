@@ -12,10 +12,6 @@ mod color;
 const PLACE_H: f32 = 40.0;
 const FIELD_W: f32 = 120.0;
 const SEARCH_FIELD_W: f32 = 170.0;
-/// Rough DIP widths of 14 pt text, to size segments and buttons from their labels.
-const CHAR_W: f32 = 7.0;
-/// Characters of a 12 pt note that fit on one line of a card (conservative).
-const NOTE_LINE_CHARS: f32 = 66.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum AutoCtl {
@@ -181,14 +177,11 @@ impl State {
 
         b.heading(Key::Plus(K::SecLocation));
         b.begin_card();
-        let row = b.row(ROW_H);
         let text = match (a.latitude, a.longitude) {
             (Some(lat), Some(lon)) => format!("{lat:.2}, {lon:.2}"),
             _ => self.pt(K::LocNotSet),
         };
-        let value = Rect::new(row.l + b.d(220.0), row.t, b.edge(row), row.b);
-        b.nodes.push(Node::Value(text, value));
-        b.label(row, b.left(row), value.l, self.pt(K::LocCurrent), None);
+        b.value_row(self.pt(K::LocCurrent), text);
         self.seg_row(
             b,
             self.pt(K::LocSource),
@@ -234,71 +227,52 @@ impl State {
 
     /// Title, slider and value of a day/night level.
     fn level_row(&self, b: &mut Builder, c: AutoCtl, title: PlusKey, level: u8) {
-        let row = b.row(ROW_H);
-        let value = Rect::new(b.edge(row) - b.d(48.0), row.t, b.edge(row), row.b);
-        let slider = b.slot(row, value.l - b.d(8.0), 200.0, SLIDER_H);
-        b.nodes.push(Node::Value(format!("{level}%"), value));
-        b.ctl(Ctl::Auto(c), slider);
-        b.label(row, b.left(row), slider.l, self.pt(title), None);
+        b.slider_row(Ctl::Auto(c), self.pt(title), format!("{level}%"), "100%");
     }
 
     /// A caption spanning the card, as tall as its text needs.
     fn note_row(&self, b: &mut Builder, text: String) {
-        let lines = (text.chars().count() as f32 / NOTE_LINE_CHARS)
-            .ceil()
-            .max(1.0);
-        let row = b.row(12.0 + 16.0 * lines);
-        let rect = Rect::new(b.left(row), row.t, b.edge(row), row.b);
-        b.nodes.push(Node::Note(text, rect));
+        b.note_row(text);
     }
 
     /// Segmented choice sized from its option labels.
     fn seg_row<const N: usize>(&self, b: &mut Builder, title: String, segs: [AutoCtl; N]) {
-        let row = b.row(ROW_H);
-        let widths = segs.map(|c| self.seg_label(c).chars().count() as f32 * CHAR_W + 24.0);
-        let g = b.slot(row, b.edge(row), widths.iter().sum(), SEG_H);
-        b.nodes.push(Node::Group(g));
-        let mut left = g.l;
-        for (c, w) in segs.into_iter().zip(widths) {
-            let r = Rect::new(left, g.t, left + b.d(w), g.b);
-            b.ctl(Ctl::Auto(c), r);
-            left = r.r;
-        }
-        b.label(row, b.left(row), g.l, title, None);
+        let items = segs
+            .into_iter()
+            .map(|c| (Ctl::Auto(c), self.seg_label(c)))
+            .collect();
+        b.seg_row(title, items, 0.0);
     }
 
     fn button_row(&self, b: &mut Builder, c: AutoCtl, title: String) {
-        let row = b.row(ROW_H);
-        let r = b.slot(row, b.edge(row), self.btn_width(c), BTN);
-        b.ctl(Ctl::Auto(c), r);
-        b.label(row, b.left(row), r.l, title, None);
+        b.button_row(Ctl::Auto(c), &self.btn_label(c), 0.0, title, None);
     }
 
     fn field_row(&self, b: &mut Builder, kind: Kind, title: String) {
-        let row = b.row(ROW_H);
-        let rect = b.slot(row, b.edge(row), FIELD_W, FIELD_H);
-        b.nodes.push(Node::Field { rect, mon: 0, kind });
-        b.label(row, b.left(row), rect.l, title, None);
+        b.field_row((0, kind), FIELD_W, title, None);
     }
 
     /// The search field and button, then the result rows or a status line.
     fn search_rows(&self, b: &mut Builder) {
         use PlusKey as K;
-        let row = b.row(ROW_H);
-        let btn = b.slot(row, b.edge(row), self.btn_width(AutoCtl::Search), BTN);
+        let label = self.btn_label(AutoCtl::Search);
+        let (gap, field_w) = (b.d(8.0), b.tall(SEARCH_FIELD_W));
+        let btn_w = self.text_w(Face::Mid, &label) + b.d(28.0);
+        let (btn_h, field_h) = (b.tall(BTN), b.tall(FIELD_H));
+        let size = (field_w + gap + btn_w, b.d(90.0) + gap + btn_w, field_h);
+        let cl = b.side_row(self.pt(K::LocSearch), None, size);
+        let btn = Rect::centered(cl.r - btn_w / 2.0, cl.cy(), btn_w, btn_h);
         b.ctl(Ctl::Auto(AutoCtl::Search), btn);
-        let rect = b.slot(row, btn.l - b.d(8.0), SEARCH_FIELD_W, FIELD_H);
+        let rect = Rect::new(cl.l, cl.t, btn.l - gap, cl.b);
         b.nodes.push(Node::Field {
             rect,
             mon: 0,
             kind: Kind::Search,
         });
-        b.label(row, b.left(row), rect.l, self.pt(K::LocSearch), None);
 
         if !self.auto.places.is_empty() {
-            for k in 0..self.auto.places.len() {
-                let row = b.row(PLACE_H);
-                b.ctl(Ctl::Auto(AutoCtl::Place(k)), row);
+            for (k, place) in self.auto.places.iter().enumerate() {
+                b.pick_row(Ctl::Auto(AutoCtl::Place(k)), &place.label(), PLACE_H);
             }
             return;
         }
@@ -309,10 +283,6 @@ impl State {
             Status::Failed => K::LocSearchFailed,
         };
         self.note_row(b, self.pt(note));
-    }
-
-    fn btn_width(&self, c: AutoCtl) -> f32 {
-        self.btn_label(c).chars().count() as f32 * (CHAR_W + 0.5) + 28.0
     }
 
     fn btn_label(&self, c: AutoCtl) -> String {
@@ -512,14 +482,10 @@ impl State {
         let a = &self.snap.config.auto;
         let (pal, fonts, s) = (cv.pal, cv.fonts, cv.s);
         match c {
-            AutoCtl::Enabled => cv.switch(r, a.enabled, self.theme.app_accent()),
-            AutoCtl::UseSensor => cv.switch(r, a.use_sensor, self.theme.app_accent()),
+            AutoCtl::Enabled => cv.switch(r, a.enabled, self.theme.app_accent(), true),
+            AutoCtl::UseSensor => cv.switch(r, a.use_sensor, self.theme.app_accent(), true),
             AutoCtl::Weather => {
-                cv.switch(r, a.weather, self.theme.app_accent());
-                if !self.auto_enabled(c) {
-                    // Greyed out: veil the switch with the card colour.
-                    cv.fill(r, (r.b - r.t) / 2.0, pal.card.0, 0.6);
-                }
+                cv.switch(r, a.weather, self.theme.app_accent(), self.auto_enabled(c));
             }
             AutoCtl::Day | AutoCtl::Night => {
                 let level = if c == AutoCtl::Day {

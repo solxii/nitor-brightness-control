@@ -15,6 +15,7 @@
 // The UIA IDs matched below are Windows constants with their SDK names.
 #![allow(non_upper_case_globals)]
 
+use crate::i18n::unit_text;
 use crate::win::util;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
@@ -24,7 +25,7 @@ use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT;
 use windows::core::{
-    BOOL, BSTR, Error, HRESULT, IUnknown, IUnknownImpl, Interface, Result, implement,
+    BOOL, BSTR, Error, HRESULT, IUnknown, IUnknownImpl, Interface, PCWSTR, Result, implement,
 };
 
 /// What kind of control an element is; decides its UIA control type and pattern.
@@ -40,6 +41,9 @@ pub enum Role {
     Slider,
     /// Static text, read but not used.
     Text,
+    /// A custom control (the map picker's map); its `value_text` is offered as the Value
+    /// pattern.
+    Custom,
 }
 
 /// A slider's value, in the units it shows.
@@ -69,6 +73,13 @@ pub struct Element {
     pub range: Range,
     /// Extra description (a row's hint line).
     pub help: Option<String>,
+    /// A slider's value as words with its unit ("65%", "4500 K"): offered as the Value
+    /// pattern next to the range, which is what screen readers speak.
+    pub value_text: Option<String>,
+    /// A button that opens or closes something (`Some(open)`): Expand/collapse pattern.
+    pub expanded: Option<bool>,
+    /// A section heading (level 2).
+    pub heading: bool,
 }
 
 impl Element {
@@ -84,7 +95,17 @@ impl Element {
             selected: false,
             range: Range::default(),
             help: None,
+            value_text: None,
+            expanded: None,
+            heading: false,
         }
+    }
+
+    /// A slider's `range`, with its value spoken in `unit` ("%", "K", "ms").
+    pub fn with_range(mut self, range: Range, unit: &str) -> Element {
+        self.value_text = Some(unit_text(range.value, unit));
+        self.range = range;
+        self
     }
 }
 
@@ -178,7 +199,8 @@ pub fn disconnect(hwnd: HWND) {
     }
 }
 
-fn listening() -> bool {
+/// Is any assistive technology listening? Raising events costs nothing to skip otherwise.
+pub fn listening() -> bool {
     // SAFETY: plain query.
     unsafe { UiaClientsAreListening().as_bool() }
 }
@@ -211,26 +233,51 @@ pub fn value_changed(hwnd: HWND, src: &'static Source, id: i32) {
     let Some(el) = (src.elements)().and_then(|v| v.into_iter().find(|e| e.id == id)) else {
         return;
     };
-    let (prop, value) = match el.role {
-        Role::Slider => (UIA_RangeValueValuePropertyId, VARIANT::from(el.range.value)),
-        Role::CheckBox => (
+    let mut changes = Vec::new();
+    match el.role {
+        Role::Slider => {
+            changes.push((UIA_RangeValueValuePropertyId, VARIANT::from(el.range.value)));
+            if let Some(text) = &el.value_text {
+                changes.push((
+                    UIA_ValueValuePropertyId,
+                    VARIANT::from(BSTR::from(text.as_str())),
+                ));
+            }
+        }
+        Role::Custom => {
+            if let Some(text) = &el.value_text {
+                changes.push((
+                    UIA_ValueValuePropertyId,
+                    VARIANT::from(BSTR::from(text.as_str())),
+                ));
+            }
+        }
+        Role::CheckBox => changes.push((
             UIA_ToggleToggleStatePropertyId,
             VARIANT::from(toggle_state(el.checked).0),
-        ),
-        Role::Radio => (
+        )),
+        Role::Radio => changes.push((
             UIA_SelectionItemIsSelectedPropertyId,
             VARIANT::from(el.selected),
-        ),
-        _ => return,
-    };
-    // SAFETY: a live provider; failures only mean nobody gets the event.
-    unsafe {
-        let _ = UiaRaiseAutomationPropertyChangedEvent(
-            &item(hwnd, src, id),
-            prop,
-            &VARIANT::default(),
-            &value,
-        );
+        )),
+        _ => {}
+    }
+    if let Some(open) = el.expanded {
+        changes.push((
+            UIA_ExpandCollapseExpandCollapseStatePropertyId,
+            VARIANT::from(expand_state(open).0),
+        ));
+    }
+    for (prop, value) in changes {
+        // SAFETY: a live provider; failures only mean nobody gets the event.
+        unsafe {
+            let _ = UiaRaiseAutomationPropertyChangedEvent(
+                &item(hwnd, src, id),
+                prop,
+                &VARIANT::default(),
+                &value,
+            );
+        }
     }
 }
 
@@ -280,6 +327,14 @@ pub fn name_edit(edit: HWND, name: &str) {
 
 fn toggle_state(on: bool) -> ToggleState {
     if on { ToggleState_On } else { ToggleState_Off }
+}
+
+fn expand_state(open: bool) -> ExpandCollapseState {
+    if open {
+        ExpandCollapseState_Expanded
+    } else {
+        ExpandCollapseState_Collapsed
+    }
 }
 
 fn hwnd_of(raw: isize) -> HWND {
@@ -484,6 +539,8 @@ impl IScrollProvider_Impl for Root_Impl {
     IInvokeProvider,
     IToggleProvider,
     IRangeValueProvider,
+    IValueProvider,
+    IExpandCollapseProvider,
     ISelectionItemProvider,
     Agile = false
 )]
@@ -520,6 +577,18 @@ impl Item {
     }
 }
 
+impl Item {
+    /// Press the button if it is in state `now_open` (already in the wanted state: nothing to do).
+    fn toggle_open(&self, now_open: bool) -> Result<()> {
+        let el = self.el()?;
+        if el.expanded != Some(now_open) || !el.enabled {
+            return Ok(());
+        }
+        (self.src.act)(self.id, Op::Invoke);
+        Ok(())
+    }
+}
+
 impl IRawElementProviderSimple_Impl for Item_Impl {
     fn ProviderOptions(&self) -> Result<ProviderOptions> {
         Ok(OPTIONS)
@@ -532,6 +601,12 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
             (Role::CheckBox, UIA_TogglePatternId) => self.to_interface::<IToggleProvider>().into(),
             (Role::Slider, UIA_RangeValuePatternId) => {
                 self.to_interface::<IRangeValueProvider>().into()
+            }
+            (Role::Slider | Role::Custom, UIA_ValuePatternId) if el.value_text.is_some() => {
+                self.to_interface::<IValueProvider>().into()
+            }
+            (Role::Button, UIA_ExpandCollapsePatternId) if el.expanded.is_some() => {
+                self.to_interface::<IExpandCollapseProvider>().into()
             }
             (Role::Radio, UIA_SelectionItemPatternId) => {
                 self.to_interface::<ISelectionItemProvider>().into()
@@ -552,12 +627,23 @@ impl IRawElementProviderSimple_Impl for Item_Impl {
                     Role::Radio => UIA_RadioButtonControlTypeId,
                     Role::Slider => UIA_SliderControlTypeId,
                     Role::Text => UIA_TextControlTypeId,
+                    Role::Custom => UIA_CustomControlTypeId,
                 }
                 .0,
             ),
             UIA_NamePropertyId => VARIANT::from(BSTR::from(el.name.as_str())),
             UIA_HelpTextPropertyId => match &el.help {
                 Some(h) => VARIANT::from(BSTR::from(h.as_str())),
+                None => VARIANT::default(),
+            },
+            UIA_ValueValuePropertyId => match &el.value_text {
+                Some(t) => VARIANT::from(BSTR::from(t.as_str())),
+                None => VARIANT::default(),
+            },
+            UIA_ValueIsReadOnlyPropertyId => VARIANT::from(true),
+            UIA_HeadingLevelPropertyId if el.heading => VARIANT::from(HeadingLevel2.0),
+            UIA_ExpandCollapseExpandCollapseStatePropertyId => match el.expanded {
+                Some(open) => VARIANT::from(expand_state(open).0),
                 None => VARIANT::default(),
             },
             UIA_AutomationIdPropertyId => VARIANT::from(BSTR::from(el.id.to_string().as_str())),
@@ -692,6 +778,37 @@ impl IRangeValueProvider_Impl for Item_Impl {
 
     fn SmallChange(&self) -> Result<f64> {
         Ok(self.el()?.range.step)
+    }
+}
+
+impl IValueProvider_Impl for Item_Impl {
+    fn SetValue(&self, _val: &PCWSTR) -> Result<()> {
+        // Read-only: the range pattern is what changes a slider.
+        Err(invalid_operation())
+    }
+
+    fn Value(&self) -> Result<BSTR> {
+        let text = self.el()?.value_text.ok_or_else(not_available)?;
+        Ok(BSTR::from(text.as_str()))
+    }
+
+    fn IsReadOnly(&self) -> Result<BOOL> {
+        Ok(true.into())
+    }
+}
+
+impl IExpandCollapseProvider_Impl for Item_Impl {
+    fn Expand(&self) -> Result<()> {
+        self.toggle_open(false)
+    }
+
+    fn Collapse(&self) -> Result<()> {
+        self.toggle_open(true)
+    }
+
+    fn ExpandCollapseState(&self) -> Result<ExpandCollapseState> {
+        let open = self.el()?.expanded.ok_or_else(not_available)?;
+        Ok(expand_state(open))
     }
 }
 

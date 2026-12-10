@@ -5,7 +5,8 @@ use std::sync::OnceLock;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
 use windows::Win32::Graphics::Gdi::{
-    COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor,
+    COLOR_BTNFACE, COLOR_BTNTEXT, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
+    COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{
@@ -45,6 +46,11 @@ pub struct Contrast {
     /// Selected and active things (Nitor's accent), and the text on them.
     pub highlight: Rgb,
     pub highlight_text: Rgb,
+    /// Disabled text (`COLOR_GRAYTEXT`).
+    pub gray: Rgb,
+    /// Push button face and text (`COLOR_BTNFACE`, `COLOR_BTNTEXT`): control boundaries.
+    pub button_face: Rgb,
+    pub button_text: Rgb,
 }
 
 fn read_contrast() -> Option<Contrast> {
@@ -75,6 +81,9 @@ fn read_contrast() -> Option<Contrast> {
         text: sys(COLOR_WINDOWTEXT),
         highlight: sys(COLOR_HIGHLIGHT),
         highlight_text: sys(COLOR_HIGHLIGHTTEXT),
+        gray: sys(COLOR_GRAYTEXT),
+        button_face: sys(COLOR_BTNFACE),
+        button_text: sys(COLOR_BTNTEXT),
     })
 }
 
@@ -137,6 +146,17 @@ fn read_accent() -> Rgb {
         return Rgb::new((c >> 16) as u8, (c >> 8) as u8, c as u8);
     }
     Rgb::new(0x00, 0x78, 0xD4)
+}
+
+/// Windows' "Text size" (Accessibility): 1.0 to 2.25, default 1.0.
+pub fn text_scale() -> f32 {
+    let pct = read_dword(
+        HKEY_CURRENT_USER,
+        w!(r"Software\Microsoft\Accessibility"),
+        w!("TextScaleFactor"),
+    )
+    .unwrap_or(100);
+    pct.clamp(100, 225) as f32 / 100.0
 }
 
 /// SOLXII cobalt (lander/DESIGN.md `--cobalt`): the color of everything you can click.

@@ -18,6 +18,7 @@ use super::support;
 use super::theme::{self, Theme};
 use super::touchpad;
 use super::tray::{self, TrayEvent, WM_APP_TRAY};
+use super::uia;
 use super::update::{self as updater, InstallError};
 use super::util::log;
 use super::wheel::{self, WM_APP_WHEEL, WheelEvent};
@@ -31,6 +32,8 @@ use crate::color::{Rgb, next_palette_color};
 use crate::config::{ColorMethodPref, LocationSource};
 use crate::config::{Config, MonitorSettings};
 use crate::display_id::display_key;
+#[cfg(feature = "plus")]
+use crate::i18n::PlusKey;
 use crate::i18n::{Key, Lang, tr, tr_with};
 use crate::link::link_value;
 use crate::startup::{self, StaleFix};
@@ -60,9 +63,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassExW,
     RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, SetTimer, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-    WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_INPUT, WM_MOUSEMOVE, WM_NULL,
-    WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_GETOBJECT, WM_INPUT, WM_MOUSEMOVE,
+    WM_NULL, WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER,
+    WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -104,6 +107,14 @@ const ID_AUTO_TOGGLE: u32 = 8;
 
 /// Registered `TaskbarCreated` message (0 until registered).
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
+/// The hidden main window has no controls: it only hosts the provider that announcements
+/// (changes the user did not cause) are raised from.
+static UIA: uia::Source = uia::Source {
+    elements: || Some(Vec::new()),
+    act: |_, _| {},
+    scroll: None,
+};
 
 // ---------------------------------------------------------------------------
 // Shared data: what `list`/`get` and target resolution need to know.
@@ -801,6 +812,7 @@ impl App {
 
         if let Some(uid) = self.balloon_uid() {
             for (title, text) in self.balloons.drain(..) {
+                uia::announce(self.hwnd, &UIA, &text);
                 tray::balloon(self.hwnd, uid, &title, &text, true);
             }
         }
@@ -856,6 +868,8 @@ impl App {
     /// `quiet_time`: let Windows suppress it (automatic notices); the answer to a user's
     /// action passes `false`.
     fn balloon(&self, text: &str, quiet_time: bool) {
+        // The notification may be held back or missed: say it to screen readers as well.
+        self.announce(text);
         if let Some(uid) = self.balloon_uid() {
             tray::balloon(
                 self.hwnd,
@@ -865,6 +879,11 @@ impl App {
                 quiet_time,
             );
         }
+    }
+
+    /// Have screen readers say `text`, politely (a change the user did not cause).
+    fn announce(&self, text: &str) {
+        uia::announce(self.hwnd, &UIA, text);
     }
 
     /// The answer to a manual update action: Settings shows the status line itself, so
@@ -1067,6 +1086,7 @@ impl App {
             color: m.row.color,
             style: self.config.general.tray_style,
             taskbar_bg: self.theme.taskbar_bg(),
+            contrast: self.theme.contrast.map(|c| c.text),
             badge: settings_of(&self.config, &m.row.id).badge,
             dimmed: unresponsive,
             size: self.icon_size,
@@ -1075,7 +1095,9 @@ impl App {
 
     fn tooltip_for(&self, m: &Monitor) -> String {
         let name = m.row.name();
-        let value = m.row.value.map_or("–".to_string(), |v| format!("{v}%"));
+        let value = m.row.value.map_or("–".to_string(), |v| {
+            tr_with(self.lang, Key::TipBrightness, &format!("{v}%"))
+        });
         match m.health {
             Health::Ok => match m.row.value {
                 Some(_) => format!("{name} — {value}"),
@@ -1112,6 +1134,7 @@ impl App {
             color: PLACEHOLDER_COLOR,
             style: self.config.general.tray_style,
             taskbar_bg: self.theme.taskbar_bg(),
+            contrast: self.theme.contrast.map(|c| c.text),
             badge: None,
             dimmed: true,
             size: self.icon_size,
@@ -1626,6 +1649,12 @@ impl App {
             #[cfg(feature = "plus")]
             ID_AUTO_TOGGLE => {
                 self.auto.toggle_pause();
+                let notice = if self.auto.paused() {
+                    PlusKey::AutoPausedNotice
+                } else {
+                    PlusKey::AutoResumedNotice
+                };
+                self.announce(tr(self.lang, Key::Plus(notice)));
                 self.replan(true);
             }
             ID_AUTOSTART => {
@@ -1802,12 +1831,26 @@ impl App {
         if !self.probe_done {
             return;
         }
+        let unsupported = |a: &App| -> Vec<bool> {
+            a.monitors
+                .iter()
+                .map(|m| a.color.unsupported(&m.row.id))
+                .collect()
+        };
+        let before = unsupported(self);
         self.color.plan(
             &self.config,
             &color_views(&self.monitors, &self.config),
             self.auto.pause_until(),
             user,
         );
+        // A monitor that turned out not to take Hardware color falls back to Software.
+        for (m, was) in self.monitors.iter().zip(before) {
+            if !was && self.color.unsupported(&m.row.id) {
+                let note = tr(self.lang, Key::Plus(PlusKey::ColorMethodUnsupported));
+                self.announce(&format!("{}: {note}", m.row.name()));
+            }
+        }
     }
 
     /// The flyout's color slider: it starts at the temperature the displays show, and its
@@ -2239,6 +2282,13 @@ unsafe extern "system" fn wnd_proc(
             with_app(|a| a.on_theme_change(false));
         }
         WM_COPYDATA => return on_copydata(hwnd, wparam, lparam),
+        WM_GETOBJECT => {
+            if let Some(r) = uia::get_object(hwnd, wparam, lparam, &UIA) {
+                return r;
+            }
+            // SAFETY: default processing with the arguments we were given.
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         WM_DESTROY => {
             with_app(App::shutdown);
             // SAFETY: ends the message loop of this thread.

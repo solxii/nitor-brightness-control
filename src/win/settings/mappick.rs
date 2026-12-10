@@ -1,29 +1,86 @@
 //! Nitor Plus: the offline map popup. An equirectangular world map from the embedded
 //! Natural Earth data (`assets/world-110m.bin`): click to place a marker, mouse wheel to
-//! zoom (1x-8x) around the cursor, drag to pan, then confirm. Themed like Settings and
-//! built on its drawing helpers (a child module of `settings`). No network involved.
+//! zoom (1x-8x) around the cursor, drag to pan, then confirm. Themed like Settings (and
+//! following Windows' high contrast and text size) and built on its drawing helpers (a
+//! child module of `settings`). No network involved.
+//!
+//! Keyboard: the window holds the focus, on the map first. On the map the arrow keys move
+//! the marker (1 degree, Shift 0.1), + and - zoom, Space marks the view center. Tab goes
+//! map, Use, Cancel; Enter or Space presses a button, Enter on the map confirms, Esc
+//! cancels. UI Automation sees the map (with its value as words) and both buttons.
 
 use super::*;
-use crate::auto::map::{View, decode_rings};
-use crate::color::mix;
+use crate::auto::map::{View, decode_rings, round2};
+use crate::win::uia::{self, Element, Op, Role};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ADD, VK_OEM_MINUS, VK_OEM_PLUS, VK_SUBTRACT};
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, SWP_NOMOVE};
 
 const WORLD: &[u8] = include_bytes!("../../../assets/world-110m.bin");
 const MAP_CLASS: PCWSTR = w!("NitorMapPicker");
 /// Client size in DIP: the map (2:1) above a bar with the coordinates and the buttons.
 const MAP_W: f32 = 720.0;
 const MAP_H: f32 = 360.0;
+/// Least height of the bar (more with larger text).
 const BAR_H: f32 = 64.0;
 /// Pointer travel (DIP) that turns a click into a drag.
 const SLOP: f32 = 4.0;
-/// Zoom factor of one wheel notch.
+/// Zoom factor of one wheel notch or one + / - key press.
 const NOTCH_ZOOM: f64 = 1.25;
+/// Degrees one arrow key moves the marker, and with Shift.
+const STEP: f64 = 1.0;
+const STEP_FINE: f64 = 0.1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Press {
     Use,
     Cancel,
+}
+
+/// Where the keyboard focus is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    Map,
+    Button(Press),
+}
+
+/// What a key press asks of the window; applied once the state is released.
+#[derive(Default)]
+struct KeyOut {
+    handled: bool,
+    close: bool,
+    confirm: bool,
+    /// The element that now has the focus (for UI Automation).
+    focus: Option<i32>,
+    /// The marker moved.
+    value: bool,
+}
+
+/// The bottom bar: how tall it is, and its parts.
+struct Bar {
+    h: f32,
+    buttons: [(Press, Rect); 2],
+    /// Coordinates line and hint, from the left edge to the buttons.
+    text: Rect,
+    coords_h: f32,
+}
+
+static UIA: uia::Source = uia::Source {
+    elements: uia_elements,
+    act: uia_act,
+    scroll: None,
+};
+
+fn uia_elements() -> Option<Vec<Element>> {
+    with_map(|m| m.elements())
+}
+
+/// Run a UIA request; the actions that close the window happen with the state released.
+fn uia_act(id: i32, op: Op) {
+    let Some((hwnd, what)) = with_map(|m| (m.hwnd, m.uia_op(id, op))) else {
+        return;
+    };
+    finish(hwnd, what);
 }
 
 struct DragState {
@@ -38,14 +95,22 @@ struct Map {
     dwrite: IDWriteFactory,
     text_font: &'static str,
     icon_font: &'static str,
-    fonts: Option<(u32, Fonts)>,
+    fonts: Fonts,
+    /// `(dpi, text size)` the fonts were made for.
+    font_key: (u32, u32),
     target: Option<Target>,
     /// All land rings as one even-odd path in `(lon, -lat)` degrees.
     land: Option<ID2D1PathGeometry>,
+    theme: Theme,
     pal: Pal,
     accent: Rgb,
     lang: Lang,
     dpi: u32,
+    /// Windows' text size (1.0 to 2.25).
+    ts: f32,
+    focus: Focus,
+    /// Draw the focus ring (not after a mouse click).
+    ring: bool,
     view: View,
     /// `(lon, lat)`, like the view.
     marker: Option<(f64, f64)>,
@@ -168,6 +233,7 @@ fn create(
         .ok()?;
 
         let theme = Theme::read();
+        let ts = theme::text_scale();
         set_dark(hwnd, !theme.apps_light);
         let state = (|| {
             let d2d: ID2D1Factory =
@@ -182,15 +248,20 @@ fn create(
                 hwnd,
                 land: land_geometry(&d2d),
                 d2d,
+                fonts: make_fonts(&dwrite, text_font, "Segoe UI", (dpi, ts))?,
+                font_key: (dpi, ts.to_bits()),
                 dwrite,
                 text_font,
                 icon_font: "Segoe UI",
-                fonts: None,
                 target: None,
                 pal: pal(&theme, false),
                 accent: theme.app_accent(),
+                theme,
                 lang,
                 dpi,
+                ts,
+                focus: Focus::Map,
+                ring: true,
                 view: View::default(),
                 marker: initial.map(|(lat, lon)| (lon, lat)),
                 drag: None,
@@ -203,7 +274,27 @@ fn create(
             return None;
         };
         MAP.with(|cell| *cell.borrow_mut() = Some(state));
+        refit(hwnd);
         Some(hwnd)
+    }
+}
+
+/// Element IDs for UI Automation.
+fn map_id() -> i32 {
+    uia::id_of("map")
+}
+
+fn press_id(p: Press) -> i32 {
+    uia::id_of(match p {
+        Press::Use => "use",
+        Press::Cancel => "cancel",
+    })
+}
+
+fn focus_id(f: Focus) -> i32 {
+    match f {
+        Focus::Map => map_id(),
+        Focus::Button(p) => press_id(p),
     }
 }
 
@@ -228,25 +319,86 @@ impl Map {
         )
     }
 
-    /// The bar's buttons, right to left from the corner.
-    fn buttons(&self) -> [(Press, Rect); 2] {
-        let s = self.scale();
-        let h = BTN * s;
-        let top = (MAP_H + BAR_H / 2.0) * s - h / 2.0;
-        let mut right = (MAP_W - PAD) * s;
-        [Press::Use, Press::Cancel].map(|p| {
-            let w = (self.label(p).chars().count() as f32 * 7.5 + 28.0) * s;
-            let r = Rect::new(right - w, top, right, top + h);
-            right = r.l - 8.0 * s;
-            (p, r)
+    fn pt(&self, key: PlusKey) -> &'static str {
+        tr(self.lang, Key::Plus(key))
+    }
+
+    /// The marker as a short line: "41.89, 12.51".
+    fn coords(&self) -> String {
+        self.marker.map_or("–".to_string(), |(lon, lat)| {
+            format!("{lat:.2}, {lon:.2}")
         })
     }
 
+    /// Size of `text` in `face`, wrapped to `w` pixels.
+    fn text_size(&self, face: Face, text: &str, w: f32) -> (f32, f32) {
+        let fmt = self.fonts.get(face);
+        let line = 20.0 * self.scale() * self.ts;
+        text_size(&self.dwrite, fmt, text, w).unwrap_or((w, line))
+    }
+
+    /// The bar below the map: as tall as its text and buttons need, with the buttons
+    /// right to left from the corner and the text filling the rest.
+    fn bar(&self) -> Bar {
+        let (s, ts) = (self.scale(), self.ts);
+        let h = BTN * s * ts;
+        let mut right = (MAP_W - PAD) * s;
+        let buttons = [Press::Use, Press::Cancel].map(|p| {
+            let w = self.text_size(Face::Mid, self.label(p), 100_000.0).0 + 28.0 * s;
+            let r = Rect::new(right - w, 0.0, right, h);
+            right = r.l - 8.0 * s;
+            (p, r)
+        });
+        let text_w = (buttons[1].1.l - 2.0 * PAD * s).max(80.0 * s);
+        let (coords_h, _) = self.text_size(Face::Semi, &self.coords(), text_w);
+        let hint_h = self
+            .text_size(Face::Caption, self.pt(PlusKey::MapHint), text_w)
+            .1;
+        let bar_h = (BAR_H * s)
+            .max(coords_h + hint_h + 16.0 * s)
+            .max(h + 2.0 * 10.0 * s);
+        let top = MAP_H * s;
+        let buttons = buttons.map(|(p, r)| {
+            let t = top + (bar_h - h) / 2.0;
+            (p, Rect::new(r.l, t, r.r, t + h))
+        });
+        let block = coords_h + hint_h;
+        let t = top + (bar_h - block) / 2.0;
+        Bar {
+            h: bar_h,
+            buttons,
+            text: Rect::new(PAD * s, t, PAD * s + text_w, t + block),
+            coords_h,
+        }
+    }
+
+    /// The outer window size for the map and its bar at the current DPI and text size.
+    fn outer_size(&self) -> (i32, i32) {
+        let s = self.scale();
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: (MAP_W * s).round() as i32,
+            bottom: (MAP_H * s + self.bar().h).round() as i32,
+        };
+        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+        // SAFETY: plain call with a valid rectangle.
+        unsafe {
+            let _ = AdjustWindowRectExForDpi(&mut rc, style, false, WINDOW_EX_STYLE(0), self.dpi);
+        }
+        (rc.right - rc.left, rc.bottom - rc.top)
+    }
+
     fn button_at(&self, x: f32, y: f32) -> Option<Press> {
-        self.buttons()
+        self.bar()
+            .buttons
             .into_iter()
-            .find(|(p, r)| r.contains(x, y) && (*p == Press::Cancel || self.marker.is_some()))
+            .find(|(p, r)| r.contains(x, y) && self.enabled(*p))
             .map(|(p, _)| p)
+    }
+
+    fn enabled(&self, p: Press) -> bool {
+        p == Press::Cancel || self.marker.is_some()
     }
 
     fn in_map(&self, x: f32, y: f32) -> bool {
@@ -254,10 +406,46 @@ impl Map {
         x >= 0.0 && y >= 0.0 && x < MAP_W * s && y < MAP_H * s
     }
 
+    /// Windows' colors or text size changed: remake what depends on them. Returns
+    /// whether anything did (the window may need another size).
+    fn on_settings_change(&mut self) -> bool {
+        let ts = theme::text_scale();
+        let theme = Theme::read();
+        if ts == self.ts && theme == self.theme {
+            return false;
+        }
+        self.ts = ts;
+        self.theme = theme;
+        self.pal = pal(&theme, false);
+        self.accent = theme.app_accent();
+        set_dark(self.hwnd, !theme.apps_light);
+        self.ensure_fonts();
+        true
+    }
+
+    fn ensure_fonts(&mut self) {
+        let key = (self.dpi, self.ts.to_bits());
+        if key == self.font_key {
+            return;
+        }
+        let made = make_fonts(
+            &self.dwrite,
+            self.text_font,
+            self.icon_font,
+            (self.dpi, self.ts),
+        );
+        if let Some(fonts) = made {
+            self.fonts = fonts;
+            self.font_key = key;
+        }
+    }
+
     // --- input ------------------------------------------------------------
 
     fn mouse_down(&mut self, x: f32, y: f32) -> Option<Press> {
+        self.ring = false;
         if self.in_map(x, y) {
+            self.focus = Focus::Map;
             self.drag = Some(DragState {
                 from: (x, y),
                 last: (x, y),
@@ -265,7 +453,11 @@ impl Map {
             });
             return None;
         }
-        self.button_at(x, y)
+        let press = self.button_at(x, y);
+        if let Some(p) = press {
+            self.focus = Focus::Button(p);
+        }
+        press
     }
 
     fn mouse_move(&mut self, x: f32, y: f32) {
@@ -297,34 +489,185 @@ impl Map {
         self.view = self.view.zoom_at(f64::from(x), f64::from(y), w, h, factor);
     }
 
+    /// Tab order: the map, Use (when there is a marker), Cancel.
+    fn stops(&self) -> Vec<Focus> {
+        let mut stops = vec![Focus::Map];
+        if self.enabled(Press::Use) {
+            stops.push(Focus::Button(Press::Use));
+        }
+        stops.push(Focus::Button(Press::Cancel));
+        stops
+    }
+
+    /// Put the marker at the view's center (the first arrow key or Space with none).
+    fn mark_center(&mut self) {
+        let (w, h) = self.size();
+        self.marker = Some(self.view.to_geo(w / 2.0, h / 2.0, w, h));
+    }
+
+    /// Move the marker by `(dlon, dlat)` degrees and keep it in view.
+    fn nudge(&mut self, dlon: f64, dlat: f64) {
+        let Some((lon, lat)) = self.marker else {
+            self.mark_center();
+            return;
+        };
+        let (lon, lat) = (
+            round2((lon + dlon).clamp(-180.0, 180.0)),
+            round2((lat + dlat).clamp(-90.0, 90.0)),
+        );
+        self.marker = Some((lon, lat));
+        let (w, h) = self.size();
+        let margin = f64::from(24.0 * self.scale());
+        let (x, y) = self.view.to_screen(lon, lat, w, h);
+        let shift = |v: f64, max: f64| v.clamp(margin, max - margin) - v;
+        self.view = self.view.pan(shift(x, w), shift(y, h), w, h);
+    }
+
+    /// Zoom around the marker (or the center of the map) by `factor`.
+    fn zoom_key(&mut self, factor: f64) {
+        let (w, h) = self.size();
+        let (x, y) = self.marker.map_or((w / 2.0, h / 2.0), |(lon, lat)| {
+            self.view.to_screen(lon, lat, w, h)
+        });
+        self.view = self.view.zoom_at(x, y, w, h, factor);
+    }
+
+    fn key(&mut self, vk: u16, shift: bool) -> KeyOut {
+        let mut out = KeyOut {
+            handled: true,
+            ..KeyOut::default()
+        };
+        self.ring = true;
+        let step = if shift { STEP_FINE } else { STEP };
+        let before = self.marker;
+        match vk {
+            v if v == VK_ESCAPE.0 => out.close = true,
+            v if v == VK_TAB.0 => {
+                let stops = self.stops();
+                let at = stops.iter().position(|&f| f == self.focus).unwrap_or(0);
+                let n = stops.len();
+                self.focus = stops[if shift {
+                    (at + n - 1) % n
+                } else {
+                    (at + 1) % n
+                }];
+                out.focus = Some(focus_id(self.focus));
+            }
+            v if v == VK_RETURN.0 || v == VK_SPACE.0 => match self.focus {
+                Focus::Button(Press::Cancel) => out.close = true,
+                Focus::Button(Press::Use) => out.confirm = true,
+                Focus::Map if v == VK_RETURN.0 => out.confirm = self.marker.is_some(),
+                Focus::Map => {
+                    if self.marker.is_none() {
+                        self.mark_center();
+                    }
+                }
+            },
+            v if self.focus == Focus::Map && v == VK_LEFT.0 => self.nudge(-step, 0.0),
+            v if self.focus == Focus::Map && v == VK_RIGHT.0 => self.nudge(step, 0.0),
+            v if self.focus == Focus::Map && v == VK_UP.0 => self.nudge(0.0, step),
+            v if self.focus == Focus::Map && v == VK_DOWN.0 => self.nudge(0.0, -step),
+            v if v == VK_ADD.0 || v == VK_OEM_PLUS.0 => self.zoom_key(NOTCH_ZOOM),
+            v if v == VK_SUBTRACT.0 || v == VK_OEM_MINUS.0 => self.zoom_key(1.0 / NOTCH_ZOOM),
+            _ => out.handled = false,
+        }
+        out.value = self.marker != before;
+        out
+    }
+
+    // --- UI Automation ----------------------------------------------------
+
+    fn client_rect(r: Rect) -> RECT {
+        RECT {
+            left: r.l.round() as i32,
+            top: r.t.round() as i32,
+            right: r.r.round() as i32,
+            bottom: r.b.round() as i32,
+        }
+    }
+
+    /// "Latitude 41.89, longitude 12.51", or "No location selected".
+    fn value_text(&self) -> String {
+        match self.marker {
+            Some((lon, lat)) => self
+                .pt(PlusKey::MapValue)
+                .replacen("{}", &format!("{lat:.2}"), 1)
+                .replacen("{}", &format!("{lon:.2}"), 1),
+            None => self.pt(PlusKey::MapNoLocation).to_string(),
+        }
+    }
+
+    fn elements(&self) -> Vec<Element> {
+        let (w, h) = self.size();
+        // SAFETY: plain focus query.
+        let active = unsafe { GetFocus() } == self.hwnd;
+        let mut map = Element::new(
+            map_id(),
+            Role::Custom,
+            self.pt(PlusKey::MapLabel).to_string(),
+            Self::client_rect(Rect::new(0.0, 0.0, w as f32, h as f32)),
+        );
+        map.value_text = Some(self.value_text());
+        map.help = Some(self.pt(PlusKey::MapHint).to_string());
+        map.focused = active && self.focus == Focus::Map;
+        let mut els = vec![map];
+        for (p, r) in self.bar().buttons {
+            let mut el = Element::new(
+                press_id(p),
+                Role::Button,
+                self.label(p).to_string(),
+                Self::client_rect(r),
+            );
+            el.enabled = self.enabled(p);
+            el.focused = active && self.focus == Focus::Button(p);
+            els.push(el);
+        }
+        els
+    }
+
+    /// A UIA request: what the window should do once the state is released.
+    fn uia_op(&mut self, id: i32, op: Op) -> UiaDo {
+        let target = [Press::Use, Press::Cancel]
+            .into_iter()
+            .find(|&p| press_id(p) == id);
+        match (op, target) {
+            (Op::Invoke, Some(Press::Use)) if self.enabled(Press::Use) => UiaDo::Confirm,
+            (Op::Invoke, Some(Press::Cancel)) => UiaDo::Close,
+            (Op::Focus, _) => {
+                self.ring = true;
+                self.focus = target.map_or(Focus::Map, Focus::Button);
+                UiaDo::Focus(focus_id(self.focus))
+            }
+            _ => UiaDo::Nothing,
+        }
+    }
+
     // --- painting ---------------------------------------------------------
 
     fn paint(&mut self) {
-        let fonts_ok = self.fonts.as_ref().is_some_and(|(dpi, _)| *dpi == self.dpi);
-        if !fonts_ok {
-            let Some(f) = make_fonts(&self.dwrite, self.text_font, self.icon_font, self.dpi) else {
-                return;
-            };
-            self.fonts = Some((self.dpi, f));
-        }
+        self.ensure_fonts();
         if sync_target(&mut self.target, &self.d2d, self.hwnd, false).is_none() {
             return;
         }
-        let (Some((_, fonts)), Some(target)) = (&self.fonts, &self.target) else {
+        let Some(target) = &self.target else {
             return;
         };
         let s = self.scale();
         let cv = Canvas {
             rt: &target.rt,
             brush: &target.brush,
-            fonts,
+            fonts: &self.fonts,
             pal: &self.pal,
             s,
         };
         let (w, h) = self.size();
         let map = Rect::new(0.0, 0.0, w as f32, h as f32);
-        let ocean = mix(self.pal.page, self.accent, 0.1);
-        let land = mix(ocean, self.pal.text, 0.2);
+        let (ocean, land) = if self.pal.hc {
+            (self.pal.page, self.pal.text)
+        } else {
+            let ocean = mix(self.pal.page, self.accent, 0.1);
+            (ocean, mix(ocean, self.pal.text, 0.2))
+        };
         let px = s.max(1.0);
 
         // SAFETY: BeginDraw/EndDraw bracket all drawing on this render target; the
@@ -348,7 +691,8 @@ impl Map {
                 cv.rt.FillGeometry(geometry, cv.pen(land, 1.0), None);
                 cv.rt.SetTransform(&Matrix3x2::identity());
             }
-            // Graticule every 30 degrees.
+            // Graticule every 30 degrees (not in high contrast: lines over solid land
+            // would only add noise).
             let line = |a: (f64, f64), b: (f64, f64)| {
                 cv.rt.DrawLine(
                     Vector2::new(a.0 as f32, a.1 as f32),
@@ -358,17 +702,25 @@ impl Map {
                     None,
                 );
             };
-            for lon in (-180..=180).step_by(30) {
-                let (x, _) = self.view.to_screen(f64::from(lon), 0.0, w, h);
-                line((x, 0.0), (x, h));
-            }
-            for lat in (-90..=90).step_by(30) {
-                let (_, y) = self.view.to_screen(0.0, f64::from(lat), w, h);
-                line((0.0, y), (w, y));
+            if !self.pal.hc {
+                for lon in (-180..=180).step_by(30) {
+                    let (x, _) = self.view.to_screen(f64::from(lon), 0.0, w, h);
+                    line((x, 0.0), (x, h));
+                }
+                for lat in (-90..=90).step_by(30) {
+                    let (_, y) = self.view.to_screen(0.0, f64::from(lat), w, h);
+                    line((0.0, y), (w, y));
+                }
             }
             if let Some((lon, lat)) = self.marker {
                 let (x, y) = self.view.to_screen(lon, lat, w, h);
                 self.draw_marker(&cv, x as f32, y as f32);
+            }
+            if self.ring && self.focus == Focus::Map {
+                // Inside the map's edge: a halo for contrast, then the 2 px ring.
+                let o = map.inset(3.0 * s);
+                cv.outline(o, 0.0, 5.0 * s, self.pal.page);
+                cv.outline(o, 0.0, 2.0 * s, self.accent);
             }
             cv.rt.PopAxisAlignedClip();
         }
@@ -410,37 +762,100 @@ impl Map {
 
     fn draw_bar(&self, cv: &Canvas) {
         let (s, pal) = (cv.s, cv.pal);
-        let top = MAP_H * s;
-        let buttons = self.buttons();
-        let text_w = buttons[1].1.l - 2.0 * PAD * s;
-        let coords = self.marker.map_or("–".to_string(), |(lon, lat)| {
-            format!("{lat:.2}, {lon:.2}")
-        });
-        let line = |y: f32| Rect::new(PAD * s, top + y * s, text_w, top + (y + 24.0) * s);
-        cv.text(&coords, &cv.fonts.semi, line(8.0), pal.text, 1.0);
-        let hint = tr(self.lang, Key::Plus(PlusKey::MapHint));
-        cv.text(hint, &cv.fonts.caption, line(32.0), pal.text, 0.65);
-        for (p, r) in buttons {
+        let bar = self.bar();
+        let text = bar.text;
+        let coords = Rect::new(text.l, text.t, text.r, text.t + bar.coords_h);
+        cv.text(&self.coords(), &cv.fonts.semi, coords, pal.text, 1.0);
+        let hint = Rect::new(text.l, coords.b, text.r, text.b);
+        let hint_text = self.pt(PlusKey::MapHint);
+        cv.text(
+            hint_text,
+            &cv.fonts.caption,
+            hint,
+            pal.text,
+            pal.weak(ui::CAPTION_ALPHA),
+        );
+        let on_accent = self
+            .theme
+            .contrast
+            .map_or_else(|| text_on(self.accent), |c| c.highlight_text);
+        for (p, r) in bar.buttons {
             let hot = self.hover == Some(p);
+            let pad = Rect::new(r.l + 4.0 * s, r.t, r.r - 4.0 * s, r.b);
             match p {
                 Press::Cancel => {
-                    cv.fill(r, RADIUS * s, pal.text, if hot { 0.12 } else { 0.06 });
-                    cv.frame(r, RADIUS * s, pal.text, 0.12);
-                    cv.text(self.label(p), &cv.fonts.mid, r, pal.text, 1.0);
+                    let (fill, text) = if hot {
+                        (pal.hot, pal.hot_text)
+                    } else {
+                        (pal.btn_face, pal.btn_text)
+                    };
+                    cv.fill(r, RADIUS * s, fill.0, fill.1);
+                    cv.frame(r, RADIUS * s, pal.ctl, 1.0);
+                    cv.text(self.label(p), &cv.fonts.mid, pad, text, 1.0);
+                }
+                Press::Use if !self.enabled(p) && pal.hc => {
+                    cv.frame(r, RADIUS * s, pal.gray, 1.0);
+                    cv.text(self.label(p), &cv.fonts.mid, pad, pal.gray, 1.0);
                 }
                 Press::Use => {
-                    let on = self.marker.is_some();
-                    let alpha = match (on, hot) {
+                    let alpha = match (self.enabled(p), hot) {
                         (false, _) => 0.35,
                         (true, true) => 0.85,
                         _ => 1.0,
                     };
                     cv.fill(r, RADIUS * s, self.accent, alpha);
-                    let text = text_on(self.accent);
-                    cv.text(self.label(p), &cv.fonts.mid, r, text, alpha.max(0.6));
+                    cv.text(self.label(p), &cv.fonts.mid, pad, on_accent, alpha.max(0.6));
                 }
             }
+            if self.ring && self.focus == Focus::Button(p) {
+                let o = r.inset(-3.0 * s);
+                cv.outline(o, (RADIUS + 3.0) * s, 2.0 * s, self.accent);
+            }
         }
+    }
+}
+
+/// What a UIA request makes the window do.
+enum UiaDo {
+    Nothing,
+    Confirm,
+    Close,
+    Focus(i32),
+}
+
+/// Do what the state asked for, now that it is released.
+fn finish(hwnd: HWND, what: UiaDo) {
+    match what {
+        UiaDo::Confirm => confirm(hwnd),
+        UiaDo::Close => close(hwnd),
+        UiaDo::Focus(id) => {
+            // SAFETY: our own window.
+            unsafe {
+                let _ = SetFocus(Some(hwnd));
+            }
+            invalidate(hwnd);
+            uia::focus_changed(hwnd, &UIA, id);
+        }
+        UiaDo::Nothing => {}
+    }
+}
+
+/// Resize the window to what its map and bar need (after a DPI or text size change).
+fn refit(hwnd: HWND) {
+    let Some((w, h)) = with_map(|m| m.outer_size()) else {
+        return;
+    };
+    // SAFETY: our own window; the state borrow is released.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            w,
+            h,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -496,7 +911,15 @@ unsafe extern "system" fn map_proc(
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
+            with_map(Map::ensure_fonts);
+            refit(hwnd);
             invalidate(hwnd);
+        }
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+            if with_map(Map::on_settings_change) == Some(true) {
+                refit(hwnd);
+                invalidate(hwnd);
+            }
         }
         WM_LBUTTONDOWN => {
             let (x, y) = point(lparam);
@@ -507,6 +930,7 @@ unsafe extern "system" fn map_proc(
                 None => {
                     // SAFETY: our own window; keeps the drag when the pointer leaves it.
                     unsafe { SetCapture(hwnd) };
+                    invalidate(hwnd);
                 }
             }
         }
@@ -517,12 +941,19 @@ unsafe extern "system" fn map_proc(
         }
         WM_LBUTTONUP => {
             let (x, y) = point(lparam);
-            with_map(|m| m.mouse_up(x, y));
+            let moved = with_map(|m| {
+                let before = m.marker;
+                m.mouse_up(x, y);
+                m.marker != before
+            });
             // SAFETY: releases a capture we may hold.
             unsafe {
                 let _ = ReleaseCapture();
             }
             invalidate(hwnd);
+            if moved == Some(true) {
+                uia::value_changed(hwnd, &UIA, map_id());
+            }
         }
         WM_CAPTURECHANGED => {
             with_map(|m| m.drag = None);
@@ -533,10 +964,39 @@ unsafe extern "system" fn map_proc(
             with_map(|m| m.wheel(x, y, delta));
             invalidate(hwnd);
         }
-        WM_KEYDOWN if wparam.0 as u16 == VK_ESCAPE.0 => close(hwnd),
-        WM_KEYDOWN if wparam.0 as u16 == VK_RETURN.0 => confirm(hwnd),
+        WM_KEYDOWN => {
+            // SAFETY: plain key state query.
+            let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
+            let out = with_map(|m| m.key(wparam.0 as u16, shift)).unwrap_or_default();
+            if !out.handled {
+                // SAFETY: default processing with the arguments we were given.
+                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            }
+            invalidate(hwnd);
+            if let Some(id) = out.focus {
+                uia::focus_changed(hwnd, &UIA, id);
+            }
+            if out.value {
+                uia::value_changed(hwnd, &UIA, map_id());
+            }
+            if out.confirm {
+                confirm(hwnd);
+            }
+            if out.close {
+                close(hwnd);
+            }
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => invalidate(hwnd),
+        WM_GETOBJECT => {
+            if let Some(r) = uia::get_object(hwnd, wparam, lparam, &UIA) {
+                return r;
+            }
+            // SAFETY: default processing with the arguments we were given.
+            return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+        }
         WM_CLOSE => close(hwnd),
         WM_DESTROY => {
+            uia::disconnect(hwnd);
             MAP.with(|cell| cell.try_borrow_mut().ok().and_then(|mut s| s.take()));
         }
         // SAFETY: default processing with the arguments we were given.
