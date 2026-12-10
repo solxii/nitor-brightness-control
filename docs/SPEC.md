@@ -184,7 +184,7 @@ Nitor is a SOLXII project and follows its design language while staying at home 
 
 ### Accessibility
 
-Nitor is inspired by the SOLXII accessibility guidelines, which draw on WCAG 2.2 AA and, for desktop software, the relevant parts of EN 301 549. The public summary is [`ACCESSIBILITY-STATEMENT.md`](ACCESSIBILITY-STATEMENT.md) (Italian: [`DICHIARAZIONE-ACCESSIBILITA.md`](DICHIARAZIONE-ACCESSIBILITA.md)); known gaps are in the README.
+Nitor is inspired by the SOLXII accessibility guidelines, which draw on WCAG 2.2 AA and, for desktop software, the relevant parts of EN 301 549. What has been checked and what hasn't is in [`ACCESSIBILITY.md`](ACCESSIBILITY.md); problems to fix are GitHub issues.
 
 **Approach per surface**
 
@@ -197,14 +197,7 @@ Nitor is inspired by the SOLXII accessibility guidelines, which draw on WCAG 2.2
 - **Messages.** Errors say what happened and what to do next (plain language, English and Italian).
 - **Website.** WCAG 2.2 AA: real table headers (`th scope`), a keyboard-scrollable region for wide tables, skip link, no third-party requests.
 
-**Release checks** (before every release, on real hardware):
-
-- [ ] Keyboard only: every task done without the mouse, including the support popup.
-- [ ] Narrator and NVDA: every control announced with name, role and value.
-- [ ] Voice Access: controls reachable by their visible names, without "show numbers".
-- [ ] High contrast on (Aquatic and Desert at least): everything visible and usable, tray icons included.
-- [ ] Display scaling 200% and Windows text size 200%: nothing clipped or overlapping.
-- [ ] Accessibility Insights for Windows (FastPass and the tab-stops check) on the flyout and Settings; the website with a browser checker at 320 px and 400% zoom.
+---
 
 ## 6. Architecture
 
@@ -394,7 +387,7 @@ target := alias | name-substring | serial | #index | all | cursor
 ## 15. Testing
 
 - **Unit tests** (any OS): CLI parser, value scaling, throttling, OKLCH contrast, config round-trip, hotkey parsing.
-- **Accessibility**: the release checks in §5 (Accessibility).
+- **Accessibility**: the manual checks listed in `docs/ACCESSIBILITY.md`, when the tools are at hand.
 - **Manual hardware matrix**: ≥3 monitor brands; HDMI, DisplayPort, USB-C, dock; 100/150/200% scaling; Windows 10 and 11; light, dark and accent taskbars; taskbar on each edge; Explorer restart, sleep/wake, hot-plug.
 
 ---
