@@ -178,7 +178,7 @@ Nitor is a SOLXII project and follows its design language while staying at home 
 
 ### Accessibility
 
-Nitor follows the SOLXII accessibility guidelines, which are based on WCAG 2.2 AA and, for desktop software, the relevant parts of EN 301 549. This is voluntary. The public summary is [`ACCESSIBILITY-STATEMENT.md`](ACCESSIBILITY-STATEMENT.md) (Italian: [`DICHIARAZIONE-ACCESSIBILITA.md`](DICHIARAZIONE-ACCESSIBILITA.md)); known gaps are in the README.
+Nitor is inspired by the SOLXII accessibility guidelines, which draw on WCAG 2.2 AA and, for desktop software, the relevant parts of EN 301 549. The public summary is [`ACCESSIBILITY-STATEMENT.md`](ACCESSIBILITY-STATEMENT.md) (Italian: [`DICHIARAZIONE-ACCESSIBILITA.md`](DICHIARAZIONE-ACCESSIBILITA.md)); known gaps are in the README.
 
 **Approach per surface**
 

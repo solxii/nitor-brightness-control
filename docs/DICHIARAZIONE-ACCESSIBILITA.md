@@ -4,13 +4,13 @@
 
 Questa dichiarazione riguarda Nitor e Nitor Plus versione 0.6.0 su Windows 10 (1809 e successivi) e Windows 11, x64 e ARM64, e il suo sito web <https://solxii.github.io/nitor-brightness-control/>.
 
-## Linee guida seguite
+## Ispirato a
 
-Nitor segue le [linee guida di accessibilità SOLXII](https://solxii.github.io/principles), basate sul livello AA delle WCAG 2.2 e, per il software desktop, sulle parti pertinenti della norma EN 301 549 v3.2.1 (tecnologie assistive, preferenze dell'utente, documentazione). Le seguiamo volontariamente.
+Vogliamo che Nitor sia accessibile a tutti. Si ispira alle [linee guida di accessibilità SOLXII](https://solxii.github.io/principles), che riprendono il livello AA delle WCAG 2.2 e, per il software desktop, le parti pertinenti della norma EN 301 549 v3.2.1 (tecnologie assistive, preferenze dell'utente, documentazione).
 
-## Stato
+## A che punto siamo
 
-Conforme in parte a queste linee guida. Le lacune sotto sono note e pianificate; la principale è che l'app è stata verificata con la revisione del codice e con controlli automatici, non ancora con screen reader su dispositivi reali.
+Vicini, ma non ancora del tutto. Le lacune sotto sono note e pianificate; la principale è che l'app è stata verificata con la revisione del codice e con controlli automatici, non ancora con screen reader su dispositivi reali.
 
 ## Cosa funziona
 
