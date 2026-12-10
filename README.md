@@ -14,8 +14,6 @@
 Nitor is a lightweight, easy-to-use brightness control for external monitors on Windows, filling the gap Windows leaves.
 Tiny, portable, no install.
 
-> **Status:** early development. See [`docs/SPEC.md`](docs/SPEC.md) for the design and milestones.
-
 ## What it does
 
 It's a single portable `.exe` that sits in the notification area with **one tray icon per monitor**, each showing that monitor's brightness as a number in its own color. **Scroll over an icon** to change that monitor's brightness. Hardware brightness is set over DDC/CI, the same way the monitor's own buttons do it.
@@ -32,7 +30,7 @@ It's a single portable `.exe` that sits in the notification area with **one tray
 - No global hotkeys and no time schedule yet: they are planned ([#21](https://github.com/solxii/nitor-brightness-control/issues/21), [#22](https://github.com/solxii/nitor-brightness-control/issues/22)), and the `[hotkeys]` and `[schedule]` sections of `Nitor.ini` are read but not used.
 - No automation in Nitor: following the sun, the light sensor and color temperature are in Nitor Plus.
 - Color temperature skips displays in HDR, and gamma ramps stop at 4000 K unless you allow a one-time system change (see [Undoing changes](#undoing-changes)).
-- The exe isn't code-signed yet.
+- The exe isn't code-signed.
 
 ## Download
 
@@ -47,7 +45,7 @@ The ARM builds run only on ARM PCs (e.g. Surface Pro X, Copilot+ PCs); on an Int
 
 Verify your download with the published [SHA-256 checksums](https://github.com/solxii/nitor-brightness-control/releases/latest/download/SHA256SUMS.txt).
 
-Not sure which processor you have? **Settings → System → About → System type**. The binary isn't code-signed yet, so Windows SmartScreen may warn on first launch ("More info" → "Run anyway").
+Not sure which processor you have? **Settings → System → About → System type**. The binary isn't code-signed, so Windows SmartScreen may warn on first launch ("More info" → "Run anyway").
 
 Windows 11 hides new tray icons in the overflow menu. To keep Nitor's icons visible, drag them onto the taskbar, or turn them on in **Settings → Personalization → Taskbar → Other system tray icons**.
 
@@ -177,7 +175,7 @@ Nitor aims to be accessible to everyone. It is inspired by the SOLXII accessibil
 
 **Known limitations**
 
-- Checked so far by code review and automated checks only, not yet with Narrator, NVDA or Voice Access on real hardware.
+- Which checks have been done with screen readers and other tools on real hardware is in [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md).
 - The colour picker has no custom-colour dialog; type a hex value (`#RRGGBB`) instead.
 - English and Italian only; the interface and the accessible names follow the Windows language. More languages are welcome if volunteers translate them.
 - The command line prints in English only.
@@ -206,7 +204,7 @@ Bump `version` in `Cargo.toml` and merge to `main`: CI publishes `vX.Y.Z` automa
 
 ## Contributing
 
-Issues and pull requests are welcome. Contributions are reviewed against the [SOLXII principles](https://solxii.github.io/principles.html).
+Issues and pull requests are welcome. Contributions are reviewed against the [SOLXII principles](https://solxii.github.io/principles.html). How Nitor works is described in [`docs/SPEC.md`](docs/SPEC.md).
 
 ## Support
 
