@@ -18,12 +18,12 @@ plus = []
 
 [target.'cfg(windows)'.dependencies]
 # Vector2 for Direct2D calls; same version the `windows` crate uses.
-windows-numerics = "0.3"
+windows-numerics = "0.101"
 # `#[implement]` (UI Automation providers) expands to paths in `windows_core`.
-windows-core = "0.62"
+windows-core = "0.101"
 
 [target.'cfg(windows)'.dependencies.windows]
-version = "0.62"
+version = "0.101"
 features = [
     "Devices_Geolocation",
     "Devices_Sensors",
