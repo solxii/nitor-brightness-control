@@ -106,7 +106,7 @@ For power users everything is also in `Nitor.ini`, next to the exe when that fol
 
 ## Updates
 
-Nitor checks GitHub Releases for a newer version at every start and then at most once a day, and tells you with a tray notification (which Windows may hold back during quiet time or Focus). **Check for updates** shows the result in Settings (General: "Up to date", "vX available" with an **Install** button, or the error); without Settings open it uses a notification. Every check is logged in `Nitor.log`. It never installs anything on its own: choose **Update to x.y.z** in the tray menu to download the new exe, verify its SHA-256 checksum, replace itself and restart. The only data sent is a `Nitor/<version>` user agent; nothing else leaves your PC. To turn the automatic check off, untick **Check for updates automatically** in Settings (`check_updates = false` in `Nitor.ini`). If Nitor sits in a protected folder such as Program Files, Windows asks once for administrator permission to replace the exe; Nitor itself keeps running without it. Decline, and the release page opens instead.
+Nitor checks GitHub Releases for a newer version at every start and then at most once a day, and tells you with a tray notification (which Windows may hold back during quiet time or Focus). **Check for updates** shows the result in Settings (General: "Up to date", "vX available" with an **Install** button, or the error); without Settings open it uses a notification. Every check is logged in `Nitor.log`. It never installs anything on its own: choose **Update to x.y.z** in the tray menu to download the new exe, verify its SHA-256 checksum, replace itself and restart. The request carries only a `Nitor/<version>` user agent; as with any connection, GitHub also sees your IP address. To turn the automatic check off, untick **Check for updates automatically** in Settings (`check_updates = false` in `Nitor.ini`). If Nitor sits in a protected folder such as Program Files, Windows asks once for administrator permission to replace the exe; Nitor itself keeps running without it. Decline, and the release page opens instead.
 
 ## Privacy
 
@@ -121,7 +121,9 @@ Network requests it can make:
 | Cloudy-day dimming (Plus), at most every 3 hours | `api.open-meteo.com` | Your location rounded to about 10 km | Yes, off by default |
 | Location search (Plus) | `geocoding-api.open-meteo.com` | The place name you type and the display language | Only when you press **Search** |
 
-Your location, typed in or taken from Windows, stays in `Nitor.ini` and is used on your PC to work out sunrise and sunset. The Ko-fi button only opens the page in your browser.
+As with any connection, the server also sees your IP address. [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) and [Open-Meteo](https://open-meteo.com/en/terms) explain how they handle it.
+
+Your location, typed in or taken from Windows, is saved in `Nitor.ini` and used on your PC to work out sunrise and sunset. It leaves your PC only as listed above: rounded, if you turn on cloudy-day dimming, or as the place name you search for. The Ko-fi button only opens the page in your browser. For the website, emails and donations, see the [SOLXII privacy page](https://solxii.github.io/privacy.html).
 
 ## Undoing changes
 
